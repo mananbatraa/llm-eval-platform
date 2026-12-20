@@ -49,3 +49,14 @@ test("trend tooltip and table view", async ({ page }) => {
   await page.getByRole("button", { name: "Show table" }).click();
   await expect(page.locator("figure table")).toContainText("v1/baseline");
 });
+
+test("runs of priced models show their estimated cost", async ({ page }) => {
+  await page.goto("/suites/ticket-triage");
+  const runs = page.getByRole("table", { name: "runs" });
+  await expect(runs.getByRole("columnheader", { name: "cost" })).toBeVisible();
+  await runs.locator("a.mono").first().click();
+  await expect(page).toHaveURL(/\/runs\//);
+  await expect(page.locator("dl.meta")).toContainText(/est\. cost\s*\$0\.0\d{3}/);
+  const scores = page.getByRole("table", { name: "scores per prompt and model" });
+  await expect(scores.getByRole("columnheader", { name: "cost" })).toBeVisible();
+});

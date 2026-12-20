@@ -168,3 +168,14 @@ td.reason { color: var(--text-secondary); max-width: 40rem; }
 .tooltip { position: absolute; top: 0; transform: translateX(-50%); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 0.45rem 0.6rem; box-shadow: 0 4px 16px rgb(0 0 0 / 12%); font-size: 0.8rem; pointer-events: none; min-width: 12rem; z-index: 2; }
 .tooltip-title { font-weight: 600; margin-bottom: 0.25rem; }
 .tooltip-row { display: grid; grid-template-columns: auto 1fr auto; gap: 0.4rem; align-items: center; }
+
+.tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+strong.neg { color: var(--critical-ink); }

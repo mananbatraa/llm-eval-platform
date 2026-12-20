@@ -47,6 +47,7 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
   const [file, setFile] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [label, setLabel] = useState("");
+  const [useCache, setUseCache] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
 
@@ -63,6 +64,7 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
         suite_file: selected.file,
         models: models.length ? models : undefined,
         label: label || undefined,
+        cache: useCache ? "use" : undefined,
       });
       onStarted();
       navigate(`/runs/${encodeURIComponent(res.run_id)}`);
@@ -116,6 +118,10 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
         <label>
           Label
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="optional" maxLength={200} />
+        </label>
+        <label className="check" title="Replay outputs of identical earlier model calls instead of paying for them again">
+          <input type="checkbox" checked={useCache} onChange={(e) => setUseCache(e.target.checked)} />
+          Reuse cached outputs
         </label>
         <button type="submit" className="primary" disabled={!selected || busy}>
           {busy ? "Starting…" : "Run"}

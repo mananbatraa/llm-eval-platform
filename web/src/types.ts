@@ -26,6 +26,11 @@ export interface CellSummary {
   latency_p95_ms: number | null;
   input_tokens: number;
   output_tokens: number;
+  /** Optional so payloads from older servers still type-check. */
+  n_cached?: number;
+  cost_usd?: number | null;
+  judge_cost_usd?: number | null;
+  saved_usd?: number | null;
 }
 
 export interface RunSummary {
@@ -34,6 +39,9 @@ export interface RunSummary {
   pass_rate: number;
   n_results: number;
   n_errors: number;
+  n_cached?: number;
+  cost_usd?: number | null;
+  saved_usd?: number | null;
 }
 
 export interface Run {
@@ -64,6 +72,9 @@ export interface CaseResult {
   latency_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  cost_usd?: number | null;
+  judge_cost_usd?: number | null;
+  cached?: boolean;
   scores: Record<string, Score>;
   passed_all: boolean;
   overall_score: number;
@@ -148,4 +159,7 @@ export interface Comparison {
   scorers: ScorerDiff[];
   cases: CaseDiff[];
   counts: Record<string, number>;
+  base_cost_usd?: number | null;
+  head_cost_usd?: number | null;
+  over_budget?: boolean;
 }

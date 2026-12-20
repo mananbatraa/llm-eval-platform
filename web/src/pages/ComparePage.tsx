@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { Badge, Empty, ErrorBox, Loading } from "../components/common";
-import { display, pct, pts } from "../format";
+import { display, pct, pts, usd } from "../format";
 import type { CaseChange, CaseDiff, ScorerDiff } from "../types";
 import { useApi } from "../useApi";
 
@@ -62,6 +62,12 @@ export function ComparePage() {
                 aria-label="allowed drop"
               />
             </label>
+            {(c.base_cost_usd != null || c.head_cost_usd != null) && (
+              <p className="small">
+                Estimated cost {usd(c.base_cost_usd)} → {usd(c.head_cost_usd)}
+                {c.over_budget && <strong className="neg"> (over budget)</strong>}
+              </p>
+            )}
             {!c.same_config && <p className="small">The suite config changed between these runs, so deltas can reflect that.</p>}
             {c.reasons.length > 0 && (
               <ul className="small">

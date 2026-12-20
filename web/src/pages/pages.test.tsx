@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { comparison, mockFetch, results, run, trendPoints } from "../test/fixtures";
+import { cell, comparison, mockFetch, results, run, trendPoints } from "../test/fixtures";
 import { ComparePage } from "./ComparePage";
 import { RunPage } from "./RunPage";
 import { SuitePage } from "./SuitePage";
@@ -57,6 +57,22 @@ describe("SuitesPage", () => {
     expect(JSON.parse(String(post[1]!.body))).toEqual({ suite_file: "triage.yaml", models: ["candidate"], label: "try" });
   });
 
+  it("asks the server to reuse cached outputs when ticked", async () => {
+    const fetch = mockFetch([
+      [/\/api\/suites$/, () => []],
+      [/\/api\/suite-files/, () => [{ file: "triage.yaml", name: "triage", valid: true, error: null, models: ["m"], prompts: ["v1"], n_cases: 1 }]],
+      [/\/api\/runs$/, () => ({ run_id: "c1", status: "running" })],
+      [/\/api\/runs\/c1/, () => run("c1")],
+    ]);
+    renderAt("/");
+    await userEvent.selectOptions(await screen.findByLabelText("Suite file"), "triage.yaml");
+    await userEvent.click(screen.getByLabelText("Reuse cached outputs"));
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/runs/c1"));
+    const post = fetch.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toMatchObject({ suite_file: "triage.yaml", cache: "use" });
+  });
+
   it("shows an empty state and API errors", async () => {
     mockFetch([[/\/api\/suites$/, () => []], [/\/api\/suite-files/, () => new Response("{}", { status: 500, statusText: "Server Error" })]]);
     renderAt("/");
@@ -109,6 +125,31 @@ describe("RunPage", () => {
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("outcome=failed"))).toBe(true));
   });
 
+  it("shows estimated cost per cell and run, and marks cached outputs", async () => {
+    const base = run("rc");
+    const c = { ...cell("v1", "opus", 0.75, { label: 0.75 }), cost_usd: 0.012, judge_cost_usd: 0.003, n_cached: 1, saved_usd: 0.004 };
+    const priced = run("rc", {
+      summary: { ...base.summary, cells: { "v1/opus": c }, cost_usd: 0.015, n_cached: 1, saved_usd: 0.004 },
+    });
+    const items = [
+      { ...results.items[0], cached: true, cost_usd: 0.004, judge_cost_usd: 0.001 },
+      results.items[1],
+    ];
+    mockFetch([
+      [/\/api\/runs\/rc\/results/, () => ({ total: 2, items })],
+      [/\/api\/runs\/rc$/, () => priced],
+      [/\/api\/runs\?suite=triage/, () => [priced]],
+    ]);
+    renderAt("/runs/rc");
+    const table = await screen.findByRole("table", { name: "scores per prompt and model" });
+    const cost = within(table).getByText("$0.0150");
+    expect(cost).toHaveAttribute("title", "model $0.0120 · judge $0.0030 · 1 cached, saved $0.0040");
+    expect(screen.getByText("(1 cached, saved $0.0040)")).toBeInTheDocument();
+    expect(await screen.findByText("cached")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("t01"));
+    expect(screen.getByText(/cost \$0 \+ judge \$0\.0010/)).toBeVisible();
+  });
+
   it("polls while a run is executing", async () => {
     let calls = 0;
     mockFetch([
@@ -135,6 +176,7 @@ describe("ComparePage", () => {
     renderAt("/compare?base=r1&head=r2");
     expect(await screen.findByText("✕ Regression detected")).toBeInTheDocument();
     expect(screen.getByText(/suite config changed/)).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated cost/)).toBeNull();
     const scores = screen.getByRole("table", { name: "score changes" });
     expect(scores).toHaveTextContent("−30.0 pts");
     expect(scores).toHaveTextContent("[-50.0, -10.0]");
@@ -152,6 +194,13 @@ describe("ComparePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "swap" }));
     expect(screen.getByTestId("location")).toHaveTextContent("base=r2&head=r1");
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("base=r2&head=r1"))).toBe(true));
+  });
+
+  it("shows the cost change and a blown budget", async () => {
+    mockFetch([[/\/api\/compare/, () => ({ ...comparison, base_cost_usd: 0.5, head_cost_usd: 2, over_budget: true })]]);
+    renderAt("/compare?base=r1&head=r2");
+    const line = await screen.findByText(/Estimated cost/);
+    expect(line).toHaveTextContent("Estimated cost $0.5000 → $2.00 (over budget)");
   });
 
   it("asks for two runs when parameters are missing", () => {

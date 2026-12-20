@@ -11,6 +11,22 @@ export const pts = (v: number | null | undefined): string => {
 export const ms = (v: number | null | undefined): string =>
   v === null || v === undefined ? "–" : v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${Math.round(v)} ms`;
 
+/** Dollar amount, precise enough for sub-cent eval runs (mirrors report.usd in Python). */
+export const usd = (v: number | null | undefined): string => {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if (v === 0) return "$0";
+  if (v < 0.0001) return "<$0.0001";
+  return v < 1
+    ? `$${v.toFixed(4)}`
+    : `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+/** Sum of the known amounts; unknown when none is known (unknown is not $0). */
+export const sumKnown = (...values: (number | null | undefined)[]): number | null => {
+  const known = values.filter((v): v is number => typeof v === "number");
+  return known.length ? known.reduce((a, b) => a + b, 0) : null;
+};
+
 export const shortSha = (sha: string | null | undefined): string => (sha ? sha.slice(0, 7) : "–");
 
 export function when(iso: string | null | undefined, now: Date = new Date()): string {

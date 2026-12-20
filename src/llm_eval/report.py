@@ -23,6 +23,8 @@ def usd(v: float | None) -> str:
         return "-"
     if v == 0:
         return "$0"
+    if v < 0.0001:
+        return "<$0.0001"
     return f"${v:.4f}" if v < 1 else f"${v:,.2f}"
 
 

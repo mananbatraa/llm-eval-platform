@@ -13,15 +13,16 @@ prompts:
       Ticket: {{ticket}}
 models:
   # Mock models are free; these pretend prices (USD per million tokens) let the demo show
-  # cost tracking. Real Claude models are priced from the built-in table.
+  # cost tracking (the candidate is cheaper and worse). Real Claude models are priced from
+  # the built-in table.
   - id: baseline
     provider: mock
     mode: expected
-    pricing: {input_per_mtok: 2, output_per_mtok: 10}
+    pricing: {input_per_mtok: 4, output_per_mtok: 20}
   - id: candidate
     provider: mock
     mode: expected
-    pricing: {input_per_mtok: 0.1, output_per_mtok: 0.5}
+    pricing: {input_per_mtok: 2, output_per_mtok: 10}
     responses:
       t03: bug
       t07: "Feature request"

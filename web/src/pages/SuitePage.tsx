@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { api } from "../api";
 import { Badge, Empty, ErrorBox, Loading, ScoreBar } from "../components/common";
 import { TrendChart } from "../components/TrendChart";
-import { ms, pct, shortSha, when } from "../format";
+import { ms, pct, shortSha, usd, when } from "../format";
 import { buildSeries, type Metric, metricLabel, scorerNames } from "../trend";
 import { useApi } from "../useApi";
 
@@ -86,7 +86,7 @@ export function SuitePage() {
         {runs.data?.length === 0 && <Empty>No runs.</Empty>}
         {runs.data && runs.data.length > 0 && (
           <div className="table-wrap">
-            <table className="data">
+            <table className="data" aria-label="runs">
               <thead>
                 <tr>
                   <th aria-label="select" />
@@ -98,6 +98,7 @@ export function SuitePage() {
                   <th>branch</th>
                   <th>sha</th>
                   <th>label</th>
+                  <th className="num">cost</th>
                   <th className="num">duration</th>
                   <th>when</th>
                 </tr>
@@ -128,6 +129,7 @@ export function SuitePage() {
                     <td>{r.git_branch ?? "–"}</td>
                     <td className="mono">{shortSha(r.git_sha)}</td>
                     <td>{r.label ?? ""}</td>
+                    <td className="num">{usd(r.summary.cost_usd)}</td>
                     <td className="num">{r.duration_s === null ? "–" : ms(r.duration_s * 1000)}</td>
                     <td>{when(r.created_at)}</td>
                   </tr>

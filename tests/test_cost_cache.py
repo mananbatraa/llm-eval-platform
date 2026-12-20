@@ -48,6 +48,7 @@ def test_usd_formatting():
     assert usd(None) == "-"
     assert usd(0) == "$0"
     assert usd(0.00123) == "$0.0012"
+    assert usd(0.000029) == "<$0.0001"
     assert usd(1234.5) == "$1,234.50"
 
 

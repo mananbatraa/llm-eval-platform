@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api } from "../api";
 import { Badge, Empty, ErrorBox, Loading, ScoreBar } from "../components/common";
-import { display, ms, pct, shortSha, when } from "../format";
+import { display, ms, pct, shortSha, sumKnown, usd, when } from "../format";
 import type { CaseResult, Run } from "../types";
 import { useApi } from "../useApi";
 
@@ -57,6 +57,16 @@ function RunMeta({ run }: { run: Run }) {
       <dd>{when(run.created_at)}</dd>
       <dt>duration</dt>
       <dd>{run.duration_s === null ? "–" : ms(run.duration_s * 1000)}</dd>
+      <dt>est. cost</dt>
+      <dd>
+        {usd(run.summary.cost_usd)}
+        {!!run.summary.n_cached && (
+          <span className="muted small">
+            {" "}
+            ({run.summary.n_cached} cached, saved {usd(run.summary.saved_usd)})
+          </span>
+        )}
+      </dd>
       <dt>config</dt>
       <dd className="mono">{run.suite_hash}</dd>
     </dl>
@@ -88,6 +98,7 @@ function CellTable({ run }: { run: Run }) {
               <th className="num">p50</th>
               <th className="num">p95</th>
               <th className="num">tokens in/out</th>
+              <th className="num">cost</th>
             </tr>
           </thead>
           <tbody>
@@ -109,6 +120,9 @@ function CellTable({ run }: { run: Run }) {
                 <td className="num">
                   {c.input_tokens.toLocaleString()} / {c.output_tokens.toLocaleString()}
                 </td>
+                <td className="num" title={costTitle(c.cost_usd, c.judge_cost_usd, c.n_cached ?? 0, c.saved_usd)}>
+                  {usd(sumKnown(c.cost_usd, c.judge_cost_usd))}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -116,6 +130,17 @@ function CellTable({ run }: { run: Run }) {
       </div>
     </section>
   );
+}
+
+function costTitle(
+  model: number | null | undefined,
+  judge: number | null | undefined,
+  cached: number,
+  saved: number | null | undefined,
+): string {
+  const parts = [`model ${usd(model)}`, `judge ${usd(judge)}`];
+  if (cached) parts.push(`${cached} cached, saved ${usd(saved)}`);
+  return parts.join(" · ");
 }
 
 function PreviousRunLink({ run }: { run: Run }) {
@@ -207,6 +232,11 @@ function ResultRow({ r }: { r: CaseResult }) {
             {r.error ? "error" : r.passed_all ? "pass" : "fail"}
           </Badge>
           <span className="mono">{r.case_id}</span>
+          {r.cached && (
+            <span className="tag" title="Output replayed from the response cache">
+              cached
+            </span>
+          )}
           <span className="muted mono small">
             {r.prompt_id}/{r.model_id}
           </span>
@@ -251,7 +281,10 @@ function ResultRow({ r }: { r: CaseResult }) {
             </tbody>
           </table>
           <p className="muted small">
-            latency {ms(r.latency_ms)} · tokens {r.input_tokens ?? "–"} in / {r.output_tokens ?? "–"} out
+            latency {ms(r.latency_ms)}
+            {r.cached && " (original call)"} · tokens {r.input_tokens ?? "–"} in / {r.output_tokens ?? "–"} out · cost{" "}
+            {usd(r.cached ? 0 : r.cost_usd)}
+            {r.judge_cost_usd != null && ` + judge ${usd(r.judge_cost_usd)}`}
           </p>
         </div>
       </details>

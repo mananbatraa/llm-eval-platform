@@ -184,7 +184,7 @@ def test_example_suites_copyable(tmp_path: Path):
 def test_run_prints_estimated_cost(env: Path):
     res = invoke("run", TRIAGE, "-m", "baseline", "--no-store", "--baseline", "none")
     assert res.exit_code == 0, res.output
-    assert "est. cost $0.0006" in res.output
+    assert "est. cost $0.0011" in res.output
     assert "cost ┃" in res.output
 
 
