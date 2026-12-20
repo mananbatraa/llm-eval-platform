@@ -1,0 +1,260 @@
+import { useMemo, useState } from "react";
+import { Link, useParams } from "react-router";
+import { api } from "../api";
+import { Badge, Empty, ErrorBox, Loading, ScoreBar } from "../components/common";
+import { display, ms, pct, shortSha, when } from "../format";
+import type { CaseResult, Run } from "../types";
+import { useApi } from "../useApi";
+
+export function RunPage() {
+  const { id = "" } = useParams();
+  const run = useApi(`run:${id}`, (s) => api.run(id, s), { ms: 1500, while: (r) => r.status === "running" });
+  const r = run.data;
+
+  return (
+    <>
+      <header className="page-head">
+        <p className="crumbs">
+          <Link to="/">Suites</Link> /{" "}
+          {r && <Link to={`/suites/${encodeURIComponent(r.suite_name)}`}>{r.suite_name}</Link>} /
+        </p>
+        <h1 className="mono">{id}</h1>
+        {r && <RunMeta run={r} />}
+      </header>
+      {run.error && <ErrorBox error={run.error} />}
+      {run.loading && !r && <Loading />}
+      {r?.status === "failed" && <div className="error-box">Run failed: {r.error}</div>}
+      {r?.status === "running" && <p className="muted" role="status">Running… this page refreshes itself.</p>}
+      {r?.status === "completed" && (
+        <>
+          <CellTable run={r} />
+          <PreviousRunLink run={r} />
+          <Results run={r} />
+        </>
+      )}
+    </>
+  );
+}
+
+function RunMeta({ run }: { run: Run }) {
+  return (
+    <dl className="meta">
+      <dt>status</dt>
+      <dd>
+        <Badge status={run.status} />
+      </dd>
+      <dt>branch</dt>
+      <dd>{run.git_branch ?? "–"}</dd>
+      <dt>commit</dt>
+      <dd className="mono">{shortSha(run.git_sha)}</dd>
+      {run.label && (
+        <>
+          <dt>label</dt>
+          <dd>{run.label}</dd>
+        </>
+      )}
+      <dt>started</dt>
+      <dd>{when(run.created_at)}</dd>
+      <dt>duration</dt>
+      <dd>{run.duration_s === null ? "–" : ms(run.duration_s * 1000)}</dd>
+      <dt>config</dt>
+      <dd className="mono">{run.suite_hash}</dd>
+    </dl>
+  );
+}
+
+function CellTable({ run }: { run: Run }) {
+  const cells = Object.entries(run.summary.cells);
+  const scorers = [...new Set(cells.flatMap(([, c]) => Object.keys(c.scorers)))].sort();
+  return (
+    <section className="panel">
+      <h2>
+        Scores <span className="muted small">weighted overall {pct(run.summary.overall)}, pass rate {pct(run.summary.pass_rate)}</span>
+      </h2>
+      <div className="table-wrap">
+        <table className="data" aria-label="scores per prompt and model">
+          <thead>
+            <tr>
+              <th>prompt / model</th>
+              <th>overall</th>
+              {scorers.map((s) => (
+                <th key={s}>
+                  {s}
+                  {run.weights[s] !== undefined && run.weights[s] !== 1 && <span className="muted small"> ×{run.weights[s]}</span>}
+                </th>
+              ))}
+              <th className="num">pass</th>
+              <th className="num">errors</th>
+              <th className="num">p50</th>
+              <th className="num">p95</th>
+              <th className="num">tokens in/out</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cells.map(([key, c]) => (
+              <tr key={key}>
+                <td className="mono">{key}</td>
+                <td>
+                  <ScoreBar value={c.overall} />
+                </td>
+                {scorers.map((s) => (
+                  <td key={s} title={c.scorers[s] ? `pass rate ${pct(c.scorers[s].pass_rate)}, n=${c.scorers[s].n}` : undefined}>
+                    {c.scorers[s] ? <ScoreBar value={c.scorers[s].mean} /> : "–"}
+                  </td>
+                ))}
+                <td className="num">{pct(c.pass_rate)}</td>
+                <td className="num">{c.n_errors}</td>
+                <td className="num">{ms(c.latency_p50_ms)}</td>
+                <td className="num">{ms(c.latency_p95_ms)}</td>
+                <td className="num">
+                  {c.input_tokens.toLocaleString()} / {c.output_tokens.toLocaleString()}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function PreviousRunLink({ run }: { run: Run }) {
+  const runs = useApi(`prev:${run.suite_name}`, (s) => api.runs({ suite: run.suite_name, limit: 200 }, s));
+  const prev = useMemo(() => {
+    const list = runs.data ?? [];
+    const idx = list.findIndex((r) => r.id === run.id);
+    return idx < 0 ? undefined : list.slice(idx + 1).find((r) => r.status === "completed");
+  }, [runs.data, run.id]);
+  if (!prev) return null;
+  return (
+    <p>
+      <Link className="button" to={`/compare?base=${encodeURIComponent(prev.id)}&head=${encodeURIComponent(run.id)}`}>
+        Compare with previous run ({prev.id})
+      </Link>
+    </p>
+  );
+}
+
+const PAGE = 50;
+
+function Results({ run }: { run: Run }) {
+  const [cell, setCell] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const params = { cell, outcome, q, limit: PAGE, offset: page * PAGE };
+  const results = useApi(`results:${run.id}:${JSON.stringify(params)}`, (s) => api.results(run.id, params, s));
+  const total = results.data?.total ?? 0;
+
+  return (
+    <section className="panel">
+      <div className="toolbar">
+        <h2>Results</h2>
+        <label>
+          Cell
+          <select value={cell} onChange={(e) => (setCell(e.target.value), setPage(0))} aria-label="Cell">
+            <option value="">all</option>
+            {Object.keys(run.summary.cells).map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Outcome
+          <select value={outcome} onChange={(e) => (setOutcome(e.target.value), setPage(0))} aria-label="Outcome">
+            <option value="">all</option>
+            <option value="failed">failed</option>
+            <option value="passed">passed</option>
+            <option value="error">errors</option>
+          </select>
+        </label>
+        <label>
+          Search
+          <input type="search" value={q} onChange={(e) => (setQ(e.target.value), setPage(0))} placeholder="case id or output" />
+        </label>
+        <span className="muted small">{total} results</span>
+      </div>
+      {results.error && <ErrorBox error={results.error} />}
+      {results.data?.items.length === 0 && <Empty>No results match.</Empty>}
+      <ul className="results">
+        {results.data?.items.map((r) => (
+          <ResultRow key={`${r.prompt_id}/${r.model_id}/${r.case_id}`} r={r} />
+        ))}
+      </ul>
+      {total > PAGE && (
+        <div className="pager">
+          <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </button>
+          <span className="muted small">
+            page {page + 1} of {Math.ceil(total / PAGE)}
+          </span>
+          <button type="button" disabled={(page + 1) * PAGE >= total} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ResultRow({ r }: { r: CaseResult }) {
+  return (
+    <li className="result">
+      <details>
+        <summary>
+          <Badge status={r.error ? "failed" : r.passed_all ? "completed" : "regressed"}>
+            {r.error ? "error" : r.passed_all ? "pass" : "fail"}
+          </Badge>
+          <span className="mono">{r.case_id}</span>
+          <span className="muted mono small">
+            {r.prompt_id}/{r.model_id}
+          </span>
+          <span className="grow ellipsis">{r.error ?? r.output}</span>
+          <ScoreBar value={r.overall_score} />
+        </summary>
+        <div className="result-body">
+          <div className="pair">
+            <div>
+              <h3>Prompt</h3>
+              <pre>{r.rendered_prompt}</pre>
+            </div>
+            <div>
+              <h3>Expected</h3>
+              <pre>{display(r.expected) || <span className="muted">none</span>}</pre>
+            </div>
+          </div>
+          <h3>Output</h3>
+          {r.error ? <div className="error-box">{r.error}</div> : <pre>{r.output}</pre>}
+          <table className="data compact">
+            <thead>
+              <tr>
+                <th>scorer</th>
+                <th>score</th>
+                <th>verdict</th>
+                <th>reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(r.scores).map(([k, s]) => (
+                <tr key={k}>
+                  <td>{k}</td>
+                  <td>
+                    <ScoreBar value={s.value} />
+                  </td>
+                  <td>
+                    <Badge status={s.passed ? "completed" : "regressed"}>{s.passed ? "pass" : "fail"}</Badge>
+                  </td>
+                  <td className="reason">{s.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            latency {ms(r.latency_ms)} · tokens {r.input_tokens ?? "–"} in / {r.output_tokens ?? "–"} out
+          </p>
+        </div>
+      </details>
+    </li>
+  );
+}
