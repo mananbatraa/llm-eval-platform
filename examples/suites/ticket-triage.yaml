@@ -1,0 +1,39 @@
+# Classify support tickets into one of four labels.
+# Runs offline: both models are deterministic mocks, so this suite works in CI without an
+# API key. `candidate` simulates a prompt/model change that breaks a few cases.
+name: ticket-triage
+description: Route support tickets to billing / bug / feature_request / account.
+dataset:
+  path: ../data/tickets.jsonl
+prompts:
+  - id: v1
+    system: You are a support triage assistant. Answer with a single label.
+    template: |
+      Classify this ticket as one of: billing, bug, feature_request, account.
+      Ticket: {{ticket}}
+models:
+  - id: baseline
+    provider: mock
+    mode: expected
+  - id: candidate
+    provider: mock
+    mode: expected
+    responses:
+      t03: bug
+      t07: "Feature request"
+      t10: billing
+scorers:
+  - type: exact_match
+    name: label
+  - type: regex
+    name: one_label
+    pattern: "^(billing|bug|feature_request|account)$"
+    full_match: true
+  - type: embedding_similarity
+    name: similarity
+    threshold: 0.9
+    weight: 0.5
+thresholds:
+  max_drop: 0.05
+  min_score:
+    label: 0.7

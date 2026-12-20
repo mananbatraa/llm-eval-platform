@@ -1,0 +1,318 @@
+"""``llm-eval`` command line: run suites, compare runs, gate CI on regressions, serve the API."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
+from rich.table import Table
+
+from llm_eval.config import Settings, get_settings
+from llm_eval.errors import LLMEvalError
+from llm_eval.regression import Comparison, compare
+from llm_eval.report import comparison_markdown, run_markdown
+from llm_eval.results import RunReport
+from llm_eval.service import execute, git_info, load_report_file, resolve_baseline
+from llm_eval.storage import Repository
+from llm_eval.suite import Thresholds, load_suite
+
+app = typer.Typer(
+    help="Run YAML-defined LLM evals, track scores over time and fail CI on regressions.",
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
+)
+console = Console(highlight=False)
+err = Console(stderr=True, highlight=False)
+
+DbOpt = Annotated[
+    str | None, typer.Option("--db", help="Database URL (default: $LLM_EVAL_DATABASE_URL)")
+]
+
+
+def _repo(db: str | None, settings: Settings) -> Repository:
+    repo = Repository(db or settings.database_url)
+    repo.create_schema()
+    return repo
+
+
+def _pct(v: float | None) -> str:
+    return "-" if v is None else f"{v * 100:.1f}%"
+
+
+def _print_run(report: RunReport) -> None:
+    scorers = sorted({s for c in report.summary.cells.values() for s in c.scorers})
+    table = Table(title=f"{report.suite_name} · {report.id}", title_justify="left")
+    table.add_column("prompt/model")
+    for s in scorers:
+        table.add_column(s, justify="right")
+    table.add_column("pass", justify="right")
+    table.add_column("errors", justify="right")
+    table.add_column("p50 ms", justify="right")
+    for key, cell in report.summary.cells.items():
+        table.add_row(
+            key,
+            *[_pct(cell.scorers[s].mean) if s in cell.scorers else "-" for s in scorers],
+            _pct(cell.pass_rate),
+            str(cell.n_errors),
+            "-" if cell.latency_p50_ms is None else f"{cell.latency_p50_ms:.0f}",
+        )
+    console.print(table)
+    console.print(
+        f"overall [bold]{_pct(report.summary.overall)}[/], pass rate "
+        f"[bold]{_pct(report.summary.pass_rate)}[/], {report.duration_s or 0:.1f}s"
+    )
+
+
+def _print_comparison(cmp: Comparison) -> None:
+    table = Table(title=f"vs baseline {cmp.base_id}", title_justify="left")
+    for col in ("cell", "scorer", "base", "head", "delta", "95% CI", "status"):
+        table.add_column(col, justify="left" if col in {"cell", "scorer", "status"} else "right")
+    colors = {"regressed": "red", "below_min": "red", "improved": "green"}
+    for d in cmp.scorers:
+        ci = "-" if d.ci_low is None else f"[{d.ci_low * 100:+.1f}, {(d.ci_high or 0) * 100:+.1f}]"
+        delta = "-" if d.delta is None else f"{d.delta * 100:+.1f}"
+        color = colors.get(d.status, "white")
+        table.add_row(
+            d.cell,
+            d.scorer,
+            _pct(d.base_mean),
+            _pct(d.head_mean),
+            delta,
+            ci,
+            f"[{color}]{d.status}[/]",
+        )
+    console.print(table)
+    c = cmp.counts
+    console.print(
+        f"cases: {c['regressed_cases']} regressed, {c['fixed_cases']} fixed, "
+        f"{c['changed_cases']} changed"
+    )
+    if cmp.passed:
+        console.print("[green]no regressions[/]")
+    else:
+        for r in cmp.reasons:
+            console.print(f"[red]✗ {r}[/]")
+
+
+def _write_step_summary(markdown: str) -> None:
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(markdown + "\n")
+
+
+@app.command()
+def validate(suite: Annotated[Path, typer.Argument(help="Suite YAML file")]) -> None:
+    """Check a suite file without calling any model."""
+    try:
+        s = load_suite(suite)
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    n = len(s.prompts) * len(s.models) * len(s.dataset.cases)
+    console.print(
+        f"[green]ok[/] {s.name}: {len(s.dataset.cases)} cases x {len(s.prompts)} prompts x "
+        f"{len(s.models)} models = {n} calls, {len(s.scorers)} scorers (hash {s.config_hash()})"
+    )
+
+
+@app.command()
+def run(
+    suite: Annotated[Path, typer.Argument(help="Suite YAML file")],
+    model: Annotated[
+        list[str] | None, typer.Option("--model", "-m", help="Only these model ids")
+    ] = None,
+    prompt: Annotated[
+        list[str] | None, typer.Option("--prompt", "-p", help="Only these prompt ids")
+    ] = None,
+    db: DbOpt = None,
+    no_store: Annotated[
+        bool, typer.Option("--no-store", help="Do not write to the database")
+    ] = False,
+    label: Annotated[str | None, typer.Option(help="Free-form label stored with the run")] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write the run as JSON")
+    ] = None,
+    baseline: Annotated[
+        str,
+        typer.Option(help="'auto' (latest stored run), 'none', a run id, or an exported .json"),
+    ] = "auto",
+    max_drop: Annotated[float | None, typer.Option(help="Override thresholds.max_drop")] = None,
+    fail_on_regression: Annotated[
+        bool, typer.Option("--fail-on-regression", help="Exit 1 when the gate fails")
+    ] = False,
+    concurrency: Annotated[int | None, typer.Option(help="Parallel model calls")] = None,
+    markdown: Annotated[Path | None, typer.Option(help="Write a Markdown report here")] = None,
+) -> None:
+    """Run a suite, store it, compare it with a baseline and optionally gate on regressions."""
+    settings = get_settings()
+    try:
+        s = load_suite(suite).select(models=model, prompts=prompt)
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    needs_db = not no_store or (baseline != "none" and not baseline.endswith(".json"))
+    repo = _repo(db, settings) if needs_db else None
+    store = None if no_store else repo
+    sha, branch = git_info(suite.parent)
+    total = len(s.prompts) * len(s.models) * len(s.dataset.cases)
+
+    with Progress(
+        TextColumn("[bold]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=err,
+        transient=True,
+    ) as progress:
+        task = progress.add_task(s.name, total=total)
+        report = asyncio.run(
+            execute(
+                s,
+                repo=store,
+                label=label,
+                git_sha=sha,
+                git_branch=branch,
+                concurrency=concurrency or settings.max_concurrency,
+                timeout_s=settings.request_timeout_s,
+                judge_model=settings.judge_model,
+                on_result=lambda done, _t, _r: progress.update(task, completed=done),
+            )
+        )
+    _print_run(report)
+    if output:
+        output.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        console.print(f"wrote {output}")
+
+    thresholds = s.thresholds
+    if max_drop is not None:
+        thresholds = thresholds.model_copy(update={"max_drop": max_drop})
+    try:
+        base = resolve_baseline(
+            baseline, suite_name=s.name, head_id=report.id, repo=repo, branch=branch
+        )
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    cmp = compare(base, report, thresholds)
+    if base is not None:
+        _print_comparison(cmp)
+    elif cmp.reasons:
+        for r in cmp.reasons:
+            console.print(f"[red]✗ {r}[/]")
+    else:
+        console.print("no baseline to compare against")
+
+    md = run_markdown(report) + "\n" + comparison_markdown(cmp)
+    _write_step_summary(md)
+    if markdown:
+        markdown.write_text(md, encoding="utf-8")
+    if fail_on_regression and not cmp.passed:
+        raise typer.Exit(1)
+
+
+def _load(ref: str, repo: Repository | None) -> RunReport:
+    path = Path(ref)
+    if path.suffix == ".json" or path.is_file():
+        return load_report_file(path)
+    if repo is None:
+        raise LLMEvalError("a run id needs a database")
+    return repo.get_run(ref)
+
+
+@app.command("compare")
+def compare_cmd(
+    base: Annotated[str, typer.Argument(help="Baseline run id or exported .json")],
+    head: Annotated[str, typer.Argument(help="Head run id or exported .json")],
+    db: DbOpt = None,
+    max_drop: Annotated[float, typer.Option(help="Allowed drop per scorer mean")] = 0.05,
+    fail_on_regression: Annotated[bool, typer.Option("--fail-on-regression")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the comparison as JSON")] = False,
+) -> None:
+    """Compare two stored or exported runs."""
+    settings = get_settings()
+    try:
+        needs_db = not all(Path(r).suffix == ".json" for r in (base, head))
+        repo = _repo(db, settings) if needs_db else None
+        cmp = compare(_load(base, repo), _load(head, repo), Thresholds(max_drop=max_drop))
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    if as_json:
+        console.print_json(cmp.model_dump_json())
+    else:
+        _print_comparison(cmp)
+    if fail_on_regression and not cmp.passed:
+        raise typer.Exit(1)
+
+
+@app.command()
+def runs(
+    suite: Annotated[str | None, typer.Option(help="Only this suite")] = None,
+    limit: Annotated[int, typer.Option(min=1, max=1000)] = 20,
+    db: DbOpt = None,
+) -> None:
+    """List stored runs, newest first."""
+    repo = _repo(db, get_settings())
+    table = Table()
+    for col in ("id", "suite", "status", "overall", "pass", "branch", "sha", "label"):
+        table.add_column(col)
+    for r in repo.list_runs(suite, limit=limit):
+        table.add_row(
+            r.id,
+            r.suite_name,
+            r.status,
+            _pct(r.summary.overall if r.summary.cells else None),
+            _pct(r.summary.pass_rate if r.summary.cells else None),
+            r.git_branch or "-",
+            (r.git_sha or "-")[:8],
+            r.label or "",
+        )
+    console.print(table)
+
+
+@app.command()
+def export(
+    run_id: Annotated[str, typer.Argument()],
+    output: Annotated[Path, typer.Option("--output", "-o")],
+    db: DbOpt = None,
+) -> None:
+    """Export a stored run (with results) as JSON, e.g. to commit as a CI baseline."""
+    repo = _repo(db, get_settings())
+    try:
+        report = repo.get_run(run_id)
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    output.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+    console.print(f"wrote {output} ({len(report.results)} results)")
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option()] = "127.0.0.1",
+    port: Annotated[int, typer.Option()] = 8000,
+    reload: Annotated[bool, typer.Option()] = False,
+) -> None:
+    """Serve the REST API (and the built dashboard when LLM_EVAL_WEB_DIST is set)."""
+    import uvicorn
+
+    uvicorn.run("llm_eval.api.app:create_app", factory=True, host=host, port=port, reload=reload)
+
+
+@app.command()
+def schema() -> None:
+    """Print the suite file JSON Schema (for editor validation)."""
+    from llm_eval.suite import Suite
+
+    console.print_json(json.dumps(Suite.model_json_schema(by_alias=True)))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    app()

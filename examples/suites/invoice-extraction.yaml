@@ -1,0 +1,46 @@
+# Extract structured fields from invoice text; graded by JSON Schema and exact JSON match.
+name: invoice-extraction
+description: Pull vendor, total and currency out of free-text invoices as JSON.
+dataset:
+  cases:
+    - id: acme
+      vars: {text: "Invoice from ACME Corp. Amount due: 1,250.00 USD by March 3."}
+      expected: {vendor: "ACME Corp", total: 1250.0, currency: "USD"}
+    - id: globex
+      vars: {text: "Globex GmbH bills EUR 89.90 for the monthly plan."}
+      expected: {vendor: "Globex GmbH", total: 89.9, currency: "EUR"}
+    - id: initech
+      vars: {text: "Initech Ltd — total payable £420 (GBP)."}
+      expected: {vendor: "Initech Ltd", total: 420.0, currency: "GBP"}
+prompts:
+  - id: json-v1
+    template: |
+      Extract vendor, total (number) and currency (ISO 4217) as a JSON object.
+      Reply with JSON only.
+
+      {{text}}
+models:
+  - id: mock-good
+    provider: mock
+    mode: expected
+  - id: mock-fenced
+    provider: mock
+    responses:
+      acme: "```json\n{\"vendor\": \"ACME Corp\", \"total\": 1250.0, \"currency\": \"USD\"}\n```"
+      globex: "{\"vendor\": \"Globex\", \"total\": \"89.90\", \"currency\": \"EUR\"}"
+      initech: "Sure! Here it is: {\"vendor\": \"Initech Ltd\"}"
+scorers:
+  - type: json_schema
+    name: schema
+    schema:
+      type: object
+      required: [vendor, total, currency]
+      additionalProperties: false
+      properties:
+        vendor: {type: string, minLength: 1}
+        total: {type: number, minimum: 0}
+        currency: {type: string, pattern: "^[A-Z]{3}$"}
+  - type: json_schema
+    name: exact_fields
+    match_expected: true
+    schema: {type: object}

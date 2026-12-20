@@ -1,0 +1,12 @@
+{"id": "t01", "vars": {"ticket": "I was charged twice for my subscription this month."}, "expected": "billing"}
+{"id": "t02", "vars": {"ticket": "The app crashes every time I open the settings page."}, "expected": "bug"}
+{"id": "t03", "vars": {"ticket": "Could you add a dark mode to the dashboard?"}, "expected": "feature_request"}
+{"id": "t04", "vars": {"ticket": "How do I reset my password?"}, "expected": "account"}
+{"id": "t05", "vars": {"ticket": "My invoice shows the wrong company address."}, "expected": "billing"}
+{"id": "t06", "vars": {"ticket": "Export to CSV produces an empty file."}, "expected": "bug"}
+{"id": "t07", "vars": {"ticket": "Please support SSO with Okta."}, "expected": "feature_request"}
+{"id": "t08", "vars": {"ticket": "I can't log in after changing my email address."}, "expected": "account"}
+{"id": "t09", "vars": {"ticket": "Refund request for an accidental annual upgrade."}, "expected": "billing"}
+{"id": "t10", "vars": {"ticket": "Notifications arrive hours late on Android."}, "expected": "bug"}
+{"id": "t11", "vars": {"ticket": "It would be great to schedule reports weekly."}, "expected": "feature_request"}
+{"id": "t12", "vars": {"ticket": "How can I delete my account and all data?"}, "expected": "account"}

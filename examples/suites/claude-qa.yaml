@@ -1,0 +1,46 @@
+# Live suite: needs ANTHROPIC_API_KEY (or `ant auth login`). Compares two prompts on Claude
+# and grades answers with deterministic checks plus Claude as a judge.
+name: claude-qa
+description: Short factual answers about HTTP, graded by keyword, similarity and an LLM judge.
+dataset:
+  cases:
+    - id: status-404
+      vars: {question: "What does HTTP status 404 mean?"}
+      expected: "The server cannot find the requested resource (Not Found)."
+      metadata: {keywords: ["not found"]}
+    - id: idempotent
+      vars: {question: "Which HTTP methods are idempotent?"}
+      expected: "GET, HEAD, PUT, DELETE, OPTIONS and TRACE are idempotent; POST and PATCH are not."
+    - id: status-429
+      vars: {question: "What does status 429 tell a client to do?"}
+      expected: "Too Many Requests: slow down and retry later, honouring the Retry-After header if present."
+    - id: etag
+      vars: {question: "What is an ETag used for?"}
+      expected: "A validator identifying a resource version, used for conditional requests and caching (If-None-Match)."
+prompts:
+  - id: terse
+    system: Answer in one sentence.
+    template: "{{question}}"
+  - id: expert
+    system: You are a senior HTTP protocol engineer. Answer precisely in at most two sentences.
+    template: "{{question}}"
+models:
+  - id: opus
+    provider: anthropic
+    model: claude-opus-5-5
+    max_tokens: 2048
+    effort: low
+scorers:
+  - type: embedding_similarity
+    name: similarity
+    threshold: 0.35
+  - type: llm_judge
+    name: judge
+    rubric: |
+      The answer is factually correct, consistent with the reference, and directly answers
+      the question without padding. Penalise any factual error heavily.
+    pass_score: 4
+    weight: 2
+thresholds:
+  max_drop: 0.1
+  require_significant: false
