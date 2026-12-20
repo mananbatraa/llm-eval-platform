@@ -29,6 +29,10 @@ puts the outputs of two runs side by side.
 - **Response cache**: `--cache use` replays the output of an identical earlier model call
   (same model, settings, system prompt and prompt) instead of paying for it again, so re-running
   a suite after changing only a scorer or a threshold is free.
+- **Repeated sampling**: `repeats: N` answers every case N times. Runs report **pass^k** (cases
+  that passed on every sample) and the **flaky** cases, the regression CI becomes a hierarchical
+  bootstrap that includes the model's own run-to-run noise, and `max_flaky_rate` can gate on
+  consistency.
 - **Regression detection**: per-scorer mean deltas with a **paired bootstrap 95% CI**, per-case
   pass→fail flips, optional significance requirement, and absolute score floors.
 - **CLI + GitHub Action**: `llm-eval run --fail-on-regression` exits 1 on a regression and writes a
@@ -46,7 +50,7 @@ flowchart LR
       Y[suite.yaml<br/>dataset · prompts · models · scorers · thresholds]
     end
     subgraph Engine["llm_eval (Python)"]
-      L[suite loader<br/>pydantic validation] --> R[async runner<br/>semaphore · timeouts]
+      L[suite loader<br/>pydantic validation] --> R[async runner<br/>cases × repeats · semaphore · timeouts]
       R --> K[(response cache)]
       R --> P{providers}
       P -->|anthropic SDK| C[(Claude API)]
@@ -54,7 +58,7 @@ flowchart LR
       R --> S[scorers]
       S -->|llm_judge| C
       R --> DB[(SQLite / Postgres)]
-      DB --> G[regression gate<br/>paired bootstrap · floors]
+      DB --> G[regression gate<br/>hierarchical bootstrap · floors · flakiness]
     end
     Y --> L
     CLI[llm-eval CLI] --> R
@@ -74,8 +78,8 @@ flowchart LR
 | `src/llm_eval/runner.py` | Runs the cross product concurrently, isolates failures, prices each call |
 | `src/llm_eval/pricing.py` | Built-in Claude price table and cost arithmetic |
 | `src/llm_eval/storage/cache.py` | Response cache (cache keys, SQL-backed store, stats) |
-| `src/llm_eval/results.py` | Result models and aggregation (per cell, per scorer, latency percentiles) |
-| `src/llm_eval/regression.py` | Run comparison, bootstrap CIs, gate decision |
+| `src/llm_eval/results.py` | Result models and aggregation (per cell, per scorer, latency percentiles, pass^k, flaky cases) |
+| `src/llm_eval/regression.py` | Run comparison, paired and hierarchical bootstrap CIs, gate decision |
 | `src/llm_eval/storage/` | SQLAlchemy models and repository |
 | `src/llm_eval/cli.py`, `api/` | Typer CLI and FastAPI app (also serves the built dashboard) |
 | `web/` | Vite + React + TypeScript dashboard |
@@ -145,6 +149,8 @@ thresholds:
   min_score: {label: 0.8}              # absolute floor, checked even without a baseline
   require_significant: false           # true: also require the bootstrap CI to exclude 0
   max_cost_usd: 2.50                   # fail when the run's estimated spend exceeds this
+  max_flaky_rate: 0.1                  # with repeats: fail when >10% of a cell's cases are flaky
+repeats: 1                             # samples per case (1-50); see "Repeated sampling"
 ```
 
 `llm-eval schema` prints the full JSON Schema of the suite format, for editor validation.
@@ -158,6 +164,42 @@ thresholds:
 | `embedding_similarity` | `threshold`, `embedder: hashing\|sentence-transformers`, `embedder_model` |
 | `llm_judge` | `rubric`, `model` (default `LLM_EVAL_JUDGE_MODEL`), `pass_score` (1-5), `effort`, `include_expected` |
 | `python` | `function: package.module:func`, `params`. The function gets a `ScoreContext` and returns a `Score`, float, bool or dict |
+
+## Repeated sampling
+
+One answer per case cannot tell a model that is wrong from a model that is *sometimes* wrong.
+Set `repeats: N` in the suite (or pass `--repeats N`, or "Samples per case" in the dashboard)
+and every `prompt x model x case` cell is answered N times:
+
+```console
+$ llm-eval run examples/suites/flaky-triage.yaml --baseline none
+┏━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━━┳━━━━━━━┳━━━━━━━━┓
+┃ prompt/model ┃  label ┃   pass ┃ pass^5 ┃ flaky ┃ errors ┃ ...
+┡━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━━╇━━━━━━━╇━━━━━━━━┩
+│ v1/jittery   │  95.0% │  95.0% │  75.0% │     3 │      0 │
+│ v1/steady    │ 100.0% │ 100.0% │ 100.0% │     0 │      0 │
+└──────────────┴────────┴────────┴────────┴───────┴────────┘
+overall 97.5%, pass rate 97.5%, 0.0s, 5 repeats per case, 3 flaky, est. cost $0.0115
+```
+
+- **pass^k** is the share of cases that passed on *all* k samples: the number to watch when a
+  user gets one shot. A 95% per-sample pass rate can hide a 75% pass^5.
+- **Flaky cases** passed on some samples and failed on others. The dashboard lists them on hover,
+  filters results to them (`outcome=flaky` in the API) and tags each result with its sample
+  number; the compare page marks them and shows the share of samples that passed on each side.
+- **Noise-aware gate.** With repeats, the regression CI is a *hierarchical* bootstrap: each
+  resample draws cases with replacement, then draws samples with replacement inside each drawn
+  case, on both runs independently. The interval therefore widens with the model's own
+  inconsistency, and `require_significant: true` stops flagging drops that resampling the same
+  model could produce. Case-level pass/fail flips use the majority of samples.
+- **Consistency gate.** `thresholds.max_flaky_rate` fails the run when more than that share of a
+  cell's cases are flaky, even when the mean score looks fine.
+- **Cache.** Each sample has its own cache key (sample 0 keeps the single-sample key), so a cached
+  re-run replays the same N distinct samples instead of one answer N times.
+
+`repeats: 1` (the default) is left out of the config hash, so suites written before this feature
+keep their hash and their baselines. The `mock` provider's `noise_rate` (seeded, reproducible)
+simulates an inconsistent model for demos and tests.
 
 ## Costs and the response cache
 
@@ -222,6 +264,11 @@ finishes.
   (2,000 resamples, seeded so results are reproducible) and reports a 95% CI. `max_drop` stays the
   primary rule, since a CI alone would let large but noisy drops through. `require_significant`
   adds the CI as a second condition for teams that prefer fewer false alarms.
+- **Repeats are resampled hierarchically.** Averaging the N samples of a case and bootstrapping
+  those averages would treat each average as exact. Resampling the samples inside each case too
+  propagates the within-case variance into the CI, which is what a second run of the same model
+  would show. The per-case averages remain the paired differences, so a baseline with a
+  different number of repeats still compares case for case.
 - **Floors are separate from deltas.** `min_score` gates on the head run alone, so a project's
   very first run, or a run with no comparable baseline, is still checked.
 - **Errors count as failures.** A timed-out, refused or failed model call scores 0 on every

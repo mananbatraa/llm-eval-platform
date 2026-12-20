@@ -40,16 +40,37 @@ Handoff notes between build sessions (Dec 20 2026: three runs, 12:50 PM / 5:50 P
   run-1 databases keep working (tested on SQLite and Postgres).
 - Refreshed `docs/run.png`; README sections for costs/cache, design decisions, config table.
 
+## Done (run 3, 11:50 PM, final)
+
+- **Repeated sampling**: suite `repeats: N` (1-50; `--repeats`, API `repeats`, dashboard
+  "Samples per case"). Each result stores its `repeat` index (nullable column, added in place).
+  Cell summaries report `n_cases` (distinct), `n_samples`, `repeats`, `pass_all_rate` (pass^k)
+  and `flaky_cases`; run summaries `repeats` and `n_flaky`. `repeats: 1` stays out of the config
+  hash, so older suites and committed baselines keep their hash.
+- **Noise-aware regression gate**: with repeats, the CI is a hierarchical bootstrap (cases, then
+  samples within each case, both runs independently); case flips use the majority of samples;
+  CaseDiff carries `base_pass_rate` / `head_pass_rate` / `head_flaky`. New
+  `thresholds.max_flaky_rate` gate (head-only) and `too_flaky` / `counts.flaky_cases`.
+- **Cache**: `cache_key(..., sample=k)`; sample 0 keeps the old key, so cached re-runs replay N
+  distinct samples and old entries still hit.
+- **Mock provider**: seeded `noise_rate` / `noise_text` / `noise_seed` for reproducible flakiness;
+  new example `examples/suites/flaky-triage.yaml`.
+- CLI table/summary and Markdown reports show pass^k and flaky counts; API `outcome=flaky` filter.
+- Dashboard: pass^k + flaky columns, samples line, flaky filter, `#k` sample tags (result keys now
+  include the repeat), compare page flaky tag + sample pass rates.
+- README: "Repeated sampling" section, design decision, updated diagram and module table.
+
 ## Test status
 
-- pytest: **159 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (157 passed + 2 Postgres skips
+- pytest: **177 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (175 passed + 2 Postgres skips
   without it). ruff + `mypy --strict` clean.
-- web: **25 vitest** tests pass, eslint + tsc clean, **4 Playwright e2e** pass.
+- web: **29 vitest** tests pass, eslint + tsc clean, **5 Playwright e2e** pass.
 - Docker image is built only in CI (the sandbox proxy blocks in-Dockerfile downloads).
 
 ## Next steps
 
-- Repeats per case (`repeats: N`) with variance-aware gating for non-deterministic models.
+- Trend chart: plot pass^k next to the mean for suites that use repeats.
+- Adaptive sampling: add repeats only to cases whose samples disagree (cheaper than N for all).
 - Alembic migrations instead of `create_all`; SQL-side filtering/pagination for results.
 - PR comment from the Action (sticky comment with the Markdown report).
 - Cost trend on the suite page (spend per run over time) next to the score trend.
