@@ -82,11 +82,13 @@ def make_result(
     model: str = "m",
     output: str = "out",
     error: str | None = None,
+    repeat: int = 0,
 ) -> CaseResult:
     return CaseResult(
         case_id=case_id,
         prompt_id=prompt,
         model_id=model,
+        repeat=repeat,
         output=None if error else output,
         error=error,
         latency_ms=10.0,

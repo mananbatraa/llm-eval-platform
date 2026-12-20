@@ -24,6 +24,7 @@ class CaseResult(BaseModel):
     case_id: str
     prompt_id: str
     model_id: str
+    repeat: int = Field(default=0, ge=0, description="Sample index when the suite repeats cases")
     vars: dict[str, Any] = Field(default_factory=dict)
     expected: Any = None
     rendered_prompt: str = ""
@@ -81,6 +82,15 @@ class CellSummary(BaseModel):
     pass_rate: float
     overall: float
     scorers: dict[str, ScorerStats]
+    repeats: int = Field(default=1, description="Samples per case")
+    n_samples: int = Field(default=0, description="Results in the cell (cases x repeats)")
+    pass_all_rate: float | None = Field(
+        default=None,
+        description="Share of cases that passed on every repeat (pass^k); None without repeats",
+    )
+    flaky_cases: list[str] = Field(
+        default_factory=list, description="Cases that passed on some repeats and failed on others"
+    )
     latency_p50_ms: float | None = None
     latency_p95_ms: float | None = None
     input_tokens: int = 0
@@ -101,6 +111,8 @@ class RunSummary(BaseModel):
     pass_rate: float = 0.0
     n_results: int = 0
     n_errors: int = 0
+    repeats: int = 1
+    n_flaky: int = Field(default=0, description="Flaky (cell, case) pairs across all cells")
     n_cached: int = 0
     cost_usd: float | None = Field(
         default=None, description="Total estimated spend: model calls plus judges"
@@ -147,6 +159,16 @@ def _total(values: Iterable[float | None]) -> float | None:
     return round(sum(known), 6) if known else None
 
 
+def group_by_case(rows: Iterable[CaseResult]) -> dict[str, list[CaseResult]]:
+    """Results of one cell grouped by case id, each group ordered by repeat index."""
+    out: dict[str, list[CaseResult]] = defaultdict(list)
+    for r in rows:
+        out[r.case_id].append(r)
+    for group in out.values():
+        group.sort(key=lambda r: r.repeat)
+    return dict(out)
+
+
 def summarize(results: list[CaseResult], weights: dict[str, float] | None = None) -> RunSummary:
     by_cell: dict[str, list[CaseResult]] = defaultdict(list)
     for r in results:
@@ -168,10 +190,19 @@ def summarize(results: list[CaseResult], weights: dict[str, float] | None = None
             for name, scores in sorted(scorer_values.items())
         }
         latencies = [r.latency_ms for r in rows if r.latency_ms is not None and r.error is None]
+        by_case = group_by_case(rows)
+        repeats = max(len(g) for g in by_case.values())
+        verdicts = {cid: {r.passed for r in g} for cid, g in by_case.items()}
         cells[key] = CellSummary(
             prompt_id=rows[0].prompt_id,
             model_id=rows[0].model_id,
-            n_cases=len(rows),
+            n_cases=len(by_case),
+            repeats=repeats,
+            n_samples=len(rows),
+            pass_all_rate=(
+                sum(v == {True} for v in verdicts.values()) / len(verdicts) if repeats > 1 else None
+            ),
+            flaky_cases=sorted(cid for cid, v in verdicts.items() if len(v) > 1),
             n_errors=sum(r.error is not None for r in rows),
             pass_rate=sum(r.passed for r in rows) / len(rows),
             overall=statistics.fmean(r.overall(weights) for r in rows),
@@ -191,6 +222,8 @@ def summarize(results: list[CaseResult], weights: dict[str, float] | None = None
         pass_rate=(sum(r.passed for r in results) / len(results)) if results else 0.0,
         n_results=len(results),
         n_errors=sum(r.error is not None for r in results),
+        repeats=max((c.repeats for c in cells.values()), default=1),
+        n_flaky=sum(len(c.flaky_cases) for c in cells.values()),
         n_cached=sum(r.cached for r in results),
         cost_usd=_total(
             [c.cost_usd for c in cells.values()] + [c.judge_cost_usd for c in cells.values()]

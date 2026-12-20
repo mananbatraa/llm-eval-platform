@@ -200,3 +200,20 @@ def test_serves_dashboard_build(tmp_path: Path):
         assert client.get("/favicon.svg").text == "<svg/>"
         assert client.get("/api/nope").status_code == 404
         assert client.get("/api/health").status_code == 200
+
+
+def test_start_run_with_repeats(setup):
+    client, _, app = setup
+    files = {f["file"]: f for f in client.get("/api/suite-files").json()}
+    assert files["flaky-triage.yaml"]["repeats"] == 5
+    assert files["ticket-triage.yaml"]["repeats"] == 1
+    body = {"suite_file": "flaky-triage.yaml", "models": ["jittery"], "repeats": 2}
+    res = client.post("/api/runs", json=body)
+    assert res.status_code == 202
+    client.portal.call(wait_for, app)
+    run = client.get(f"/api/runs/{res.json()['run_id']}").json()
+    cell = run["summary"]["cells"]["v1/jittery"]
+    assert (cell["n_cases"], cell["repeats"], cell["n_samples"]) == (12, 2, 24)
+    items = client.get(f"/api/runs/{run['id']}/results", params={"limit": 200}).json()["items"]
+    assert sorted({i["repeat"] for i in items}) == [0, 1]
+    assert client.post("/api/runs", json={**body, "repeats": 0}).status_code == 422

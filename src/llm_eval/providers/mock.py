@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 
@@ -14,11 +15,23 @@ class MockProvider:
     def __init__(self, spec: MockModelSpec) -> None:
         self.spec = spec
 
+    def _noisy(self, request: CompletionRequest) -> bool:
+        """Deterministic pseudo-randomness: the same (seed, case, sample) always agrees, so
+        flaky demo runs are reproducible."""
+        if self.spec.noise_rate <= 0:
+            return False
+        digest = hashlib.sha256(
+            f"{self.spec.noise_seed}:{request.case_id}:{request.sample}".encode()
+        ).digest()
+        return int.from_bytes(digest[:8], "big") / 2**64 < self.spec.noise_rate
+
     async def complete(self, request: CompletionRequest) -> Completion:
         start = time.perf_counter()
         if self.spec.latency_ms:
             await asyncio.sleep(self.spec.latency_ms / 1000)
-        if request.case_id in self.spec.responses:
+        if self._noisy(request):
+            text = self.spec.noise_text
+        elif request.case_id in self.spec.responses:
             text = self.spec.responses[request.case_id]
         elif self.spec.mode == "echo":
             text = request.prompt

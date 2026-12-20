@@ -45,6 +45,7 @@ class ResultRow(Base):
     case_id: Mapped[str] = mapped_column(String(200))
     prompt_id: Mapped[str] = mapped_column(String(200))
     model_id: Mapped[str] = mapped_column(String(200))
+    repeat: Mapped[int | None] = mapped_column(Integer, default=0)
     vars: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     expected: Mapped[Any] = mapped_column(JSON, nullable=True)
     rendered_prompt: Mapped[str] = mapped_column(Text, default="")

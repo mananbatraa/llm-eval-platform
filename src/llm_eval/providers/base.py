@@ -10,6 +10,7 @@ class CompletionRequest:
     prompt: str
     system: str | None = None
     expected: Any = None
+    sample: int = 0  # repeat index when a suite samples each case several times
 
 
 @dataclass(frozen=True)

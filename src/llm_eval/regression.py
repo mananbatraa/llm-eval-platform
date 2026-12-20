@@ -1,7 +1,10 @@
 """Compare two runs and decide whether the head run regressed against the baseline.
 
 For each ``prompt x model`` cell and scorer we report the mean delta plus a paired
-bootstrap 95% confidence interval over the cases both runs share. A scorer *regresses*
+bootstrap 95% confidence interval over the cases both runs share. When a suite samples each
+case several times (``repeats``), the bootstrap is hierarchical: it resamples cases, then
+resamples the repeats within each case on both sides, so the interval widens with the
+model's own run-to-run noise instead of treating one lucky sample as the truth. A scorer *regresses*
 when its mean drops by more than ``max_drop`` (and, with ``require_significant``, when the
 interval also excludes zero). Absolute floors (``min_score``) are checked on the head run
 alone, so they gate even the very first run.
@@ -15,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from llm_eval.results import CaseResult, RunReport
+from llm_eval.results import CaseResult, RunReport, group_by_case
 from llm_eval.suite import Thresholds
 
 EPS = 1e-9
@@ -52,6 +55,9 @@ class CaseDiff(BaseModel):
     head_output: str | None = None
     base_error: str | None = None
     head_error: str | None = None
+    base_pass_rate: float | None = Field(default=None, description="Share of repeats passed")
+    head_pass_rate: float | None = None
+    head_flaky: bool = False
     scorer_deltas: dict[str, float] = Field(default_factory=dict)
 
 
@@ -70,6 +76,9 @@ class Comparison(BaseModel):
     base_cost_usd: float | None = None
     head_cost_usd: float | None = None
     over_budget: bool = False
+    too_flaky: list[str] = Field(
+        default_factory=list, description="Cells over thresholds.max_flaky_rate"
+    )
 
 
 def bootstrap_ci(
@@ -86,6 +95,38 @@ def bootstrap_ci(
     return means[int(0.025 * samples)], means[int(0.975 * samples) - 1]
 
 
+def hierarchical_bootstrap_ci(
+    groups: list[tuple[list[float], list[float]]],
+    *,
+    samples: int = BOOTSTRAP_SAMPLES,
+    seed: int = 0,
+) -> tuple[float, float] | None:
+    """95% CI of the mean per-case difference when cases have several samples.
+
+    ``groups`` holds ``(head_values, base_values)`` per case. Each bootstrap draw resamples
+    the cases, then the repeats inside each drawn case (head and base independently).
+    """
+    n = len(groups)
+    if n == 0 or (n < 2 and all(len(h) < 2 and len(b) < 2 for h, b in groups)):
+        return None
+    point = [statistics.fmean(h) - statistics.fmean(b) for h, b in groups]
+    constant = all(max(v) - min(v) < EPS for h, b in groups for v in (h, b))
+    if constant and all(abs(d - point[0]) < EPS for d in point):
+        # No spread within cases and the same difference everywhere: nothing to estimate.
+        return point[0], point[0]
+    rng = random.Random(seed)
+    means = []
+    for _ in range(samples):
+        total = 0.0
+        for h, b in rng.choices(groups, k=n):
+            total += statistics.fmean(rng.choices(h, k=len(h))) - statistics.fmean(
+                rng.choices(b, k=len(b))
+            )
+        means.append(total / n)
+    means.sort()
+    return means[int(0.025 * samples)], means[int(0.975 * samples) - 1]
+
+
 def pair_cells(base: RunReport, head: RunReport) -> dict[str, str]:
     """Map head cell -> base cell. Same keys pair up; a single-cell-vs-single-cell
     comparison (e.g. model A vs model B) pairs the two cells."""
@@ -99,11 +140,27 @@ def pair_cells(base: RunReport, head: RunReport) -> dict[str, str]:
     return {}
 
 
-def _by_cell_case(report: RunReport) -> dict[str, dict[str, CaseResult]]:
-    out: dict[str, dict[str, CaseResult]] = {}
+def _by_cell_case(report: RunReport) -> dict[str, dict[str, list[CaseResult]]]:
+    """cell -> case id -> that case's results (one per repeat, in repeat order)."""
+    by_cell: dict[str, list[CaseResult]] = {}
     for r in report.results:
-        out.setdefault(r.cell, {})[r.case_id] = r
-    return out
+        by_cell.setdefault(r.cell, []).append(r)
+    return {cell: group_by_case(rows) for cell, rows in by_cell.items()}
+
+
+def _values(rows: list[CaseResult], scorer: str) -> list[float]:
+    return [r.scores[scorer].value for r in rows if scorer in r.scores]
+
+
+def _flaky_failures(head: RunReport, thresholds: Thresholds) -> list[str]:
+    limit = thresholds.max_flaky_rate
+    if limit is None:
+        return []
+    return [
+        key
+        for key, cell in head.summary.cells.items()
+        if cell.n_cases and len(cell.flaky_cases) / cell.n_cases > limit + EPS
+    ]
 
 
 def _floor_failures(head: RunReport, thresholds: Thresholds) -> list[ScorerDiff]:
@@ -155,6 +212,14 @@ def compare(
             f"estimated cost ${head_cost:.4f} exceeds the budget ${thresholds.max_cost_usd:.4f}"
         )
 
+    too_flaky = _flaky_failures(head, thresholds)
+    for key in too_flaky:
+        cell = head.summary.cells[key]
+        reasons.append(
+            f"{key}: {len(cell.flaky_cases)}/{cell.n_cases} cases flaky across "
+            f"{cell.repeats} repeats (allowed {thresholds.max_flaky_rate:.0%})"
+        )
+
     pairs: dict[str, str] = {}
     if base is not None:
         pairs = cell_pairs if cell_pairs is not None else pair_cells(base, head)
@@ -184,12 +249,14 @@ def compare(
                         )
                     )
                     continue
-                paired = [
-                    h_cases[c].scores[scorer].value - b_cases[c].scores[scorer].value
+                groups = [
+                    (hv, bv)
                     for c in sorted(set(h_cases) & set(b_cases))
-                    if scorer in h_cases[c].scores and scorer in b_cases[c].scores
+                    if (hv := _values(h_cases[c], scorer)) and (bv := _values(b_cases[c], scorer))
                 ]
-                ci = bootstrap_ci(paired)
+                paired = [statistics.fmean(hv) - statistics.fmean(bv) for hv, bv in groups]
+                repeated = any(len(hv) > 1 or len(bv) > 1 for hv, bv in groups)
+                ci = hierarchical_bootstrap_ci(groups) if repeated else bootstrap_ci(paired)
                 delta = hs.mean - bs.mean
                 significant = ci is not None and (ci[1] < -EPS or ci[0] > EPS)
                 status: ScorerStatus = "unchanged"
@@ -229,6 +296,7 @@ def compare(
         "regressed_cases": sum(c.change == "regressed" for c in case_diffs),
         "fixed_cases": sum(c.change == "fixed" for c in case_diffs),
         "changed_cases": sum(c.change == "changed" for c in case_diffs),
+        "flaky_cases": head.summary.n_flaky,
     }
     return Comparison(
         base_id=base.id if base else None,
@@ -242,21 +310,32 @@ def compare(
         scorers=scorer_diffs,
         cases=case_diffs,
         counts=counts,
+        too_flaky=too_flaky,
         base_cost_usd=base.summary.cost_usd if base else None,
         head_cost_usd=head_cost,
         over_budget=over_budget,
     )
 
 
+def _pass_rate(rows: list[CaseResult]) -> float:
+    return sum(r.passed for r in rows) / len(rows)
+
+
 def _case_diffs(
     cell: str,
-    base_cases: dict[str, CaseResult],
-    head_cases: dict[str, CaseResult],
+    base_cases: dict[str, list[CaseResult]],
+    head_cases: dict[str, list[CaseResult]],
     weights: dict[str, float],
 ) -> list[CaseDiff]:
+    """Per-case changes. With repeats a case *passes* when most of its repeats pass, scores
+    are averaged over repeats, and the outputs shown are the first repeat's."""
     out = []
     for case_id in sorted(set(base_cases) | set(head_cases)):
         b, h = base_cases.get(case_id), head_cases.get(case_id)
+        b_rate = _pass_rate(b) if b else None
+        h_rate = _pass_rate(h) if h else None
+        b_passed = None if b_rate is None else b_rate >= 0.5
+        h_passed = None if h_rate is None else h_rate >= 0.5
         change: CaseChange
         deltas: dict[str, float] = {}
         if b is None:
@@ -264,16 +343,17 @@ def _case_diffs(
         elif h is None:
             change = "missing"
         else:
-            deltas = {
-                k: h.scores[k].value - b.scores[k].value
-                for k in sorted(set(h.scores) & set(b.scores))
-                if abs(h.scores[k].value - b.scores[k].value) > EPS
-            }
-            if b.passed and not h.passed:
+            shared = sorted(set(h[0].scores) & set(b[0].scores))
+            for k in shared:
+                hv, bv = _values(h, k), _values(b, k)
+                d = statistics.fmean(hv) - statistics.fmean(bv) if hv and bv else 0.0
+                if abs(d) > EPS:
+                    deltas[k] = d
+            if b_passed and not h_passed:
                 change = "regressed"
-            elif h.passed and not b.passed:
+            elif h_passed and not b_passed:
                 change = "fixed"
-            elif deltas or (b.output != h.output):
+            elif deltas or [r.output for r in b] != [r.output for r in h]:
                 change = "changed"
             else:
                 change = "same"
@@ -282,14 +362,17 @@ def _case_diffs(
                 cell=cell,
                 case_id=case_id,
                 change=change,
-                base_overall=b.overall(weights) if b else None,
-                head_overall=h.overall(weights) if h else None,
-                base_passed=b.passed if b else None,
-                head_passed=h.passed if h else None,
-                base_output=b.output if b else None,
-                head_output=h.output if h else None,
-                base_error=b.error if b else None,
-                head_error=h.error if h else None,
+                base_overall=statistics.fmean(r.overall(weights) for r in b) if b else None,
+                head_overall=statistics.fmean(r.overall(weights) for r in h) if h else None,
+                base_passed=b_passed,
+                head_passed=h_passed,
+                base_output=b[0].output if b else None,
+                head_output=h[0].output if h else None,
+                base_error=b[0].error if b else None,
+                head_error=h[0].error if h else None,
+                base_pass_rate=b_rate,
+                head_pass_rate=h_rate,
+                head_flaky=h_rate is not None and 0 < h_rate < 1,
                 scorer_deltas=deltas,
             )
         )

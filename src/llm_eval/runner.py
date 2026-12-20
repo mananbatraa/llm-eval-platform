@@ -90,7 +90,9 @@ class Runner:
         identity = getattr(self.providers[model_id], "cache_identity", None)
         if identity is None:
             return None
-        return cache_key(identity(), system=request.system, prompt=request.prompt)
+        return cache_key(
+            identity(), system=request.system, prompt=request.prompt, sample=request.sample
+        )
 
     async def _complete(self, model_id: str, request: CompletionRequest) -> tuple[Completion, bool]:
         """(completion, served_from_cache). Cache I/O runs off the event loop."""
@@ -124,19 +126,26 @@ class Runner:
                 value=0, passed=False, reason=f"scorer error: {msg}", details={"error": True}
             )
 
-    async def _run_cell(self, prompt: PromptSpec, model_id: str, case: Case) -> CaseResult:
+    async def _run_cell(
+        self, prompt: PromptSpec, model_id: str, case: Case, repeat: int = 0
+    ) -> CaseResult:
         rendered = render(prompt.template, case)
         system = render(prompt.system, case) if prompt.system else None
         result = CaseResult(
             case_id=case.id,
             prompt_id=prompt.id,
             model_id=model_id,
+            repeat=repeat,
             vars=case.vars,
             expected=case.expected,
             rendered_prompt=rendered,
         )
         request = CompletionRequest(
-            case_id=case.id, prompt=rendered, system=system, expected=case.expected
+            case_id=case.id,
+            prompt=rendered,
+            system=system,
+            expected=case.expected,
+            sample=repeat,
         )
         try:
             completion, cached = await self._complete(model_id, request)
@@ -185,21 +194,26 @@ class Runner:
         started = datetime.now(UTC)
         t0 = time.perf_counter()
         cells = list(
-            itertools.product(self.suite.prompts, self.suite.models, self.suite.dataset.cases)
+            itertools.product(
+                self.suite.prompts,
+                self.suite.models,
+                self.suite.dataset.cases,
+                range(self.suite.repeats),
+            )
         )
         sem = asyncio.Semaphore(self.concurrency)
         done = 0
 
-        async def guarded(prompt: PromptSpec, model_id: str, case: Case) -> CaseResult:
+        async def guarded(prompt: PromptSpec, model_id: str, case: Case, repeat: int) -> CaseResult:
             nonlocal done
             async with sem:
-                res = await self._run_cell(prompt, model_id, case)
+                res = await self._run_cell(prompt, model_id, case, repeat)
             done += 1
             if on_result:
                 on_result(done, len(cells), res)
             return res
 
-        results = await asyncio.gather(*(guarded(p, m.id, c) for p, m, c in cells))
+        results = await asyncio.gather(*(guarded(p, m.id, c, k) for p, m, c, k in cells))
         return RunReport(
             id=run_id or new_run_id(),
             suite_name=self.suite.name,

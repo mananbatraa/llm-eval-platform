@@ -37,6 +37,13 @@ def run_markdown(report: RunReport) -> str:
         f" over {report.summary.n_results} results ({report.summary.n_errors} errors).",
         "",
     ]
+    if report.summary.repeats > 1:
+        lines += [
+            f"Each case sampled **{report.summary.repeats}** times; "
+            f"**{report.summary.n_flaky}** flaky case(s) (passed on some repeats, failed on"
+            " others).",
+            "",
+        ]
     if report.summary.cost_usd is not None or report.summary.n_cached:
         cost = f"Estimated cost **{usd(report.summary.cost_usd)}**"
         if report.summary.n_cached:
@@ -52,7 +59,10 @@ def run_markdown(report: RunReport) -> str:
         vals = [_pct(cell.scorers[s].mean) if s in cell.scorers else "-" for s in scorers]
         p50 = "-" if cell.latency_p50_ms is None else f"{cell.latency_p50_ms:.0f}"
         spend = _total_cost(cell.cost_usd, cell.judge_cost_usd)
-        tail = f" | {_pct(cell.pass_rate)} | {p50} | {usd(spend)} |"
+        passed = _pct(cell.pass_rate)
+        if cell.pass_all_rate is not None:
+            passed += f" (pass^{cell.repeats} {_pct(cell.pass_all_rate)})"
+        tail = f" | {passed} | {p50} | {usd(spend)} |"
         lines.append(f"| `{key}` | " + " | ".join(vals) + tail)
     return "\n".join(lines) + "\n"
 
@@ -101,6 +111,11 @@ def comparison_markdown(cmp: Comparison, *, max_cases: int = 10) -> str:
         lines.append("")
         for c in regressed[:max_cases]:
             out = (c.head_error or c.head_output or "").strip().replace("\n", " ")
-            lines.append(f"- `{c.cell}` · `{c.case_id}`: {out[:160]}")
+            rate = (
+                f" (passed {c.head_pass_rate:.0%} of repeats)"
+                if c.head_pass_rate is not None and c.head_flaky
+                else ""
+            )
+            lines.append(f"- `{c.cell}` · `{c.case_id}`{rate}: {out[:160]}")
         lines.append("")
     return "\n".join(lines)

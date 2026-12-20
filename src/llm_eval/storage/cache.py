@@ -22,12 +22,19 @@ CacheMode = Literal["off", "use", "refresh"]
 KEY_VERSION = 1
 
 
-def cache_key(identity: dict[str, Any], *, system: str | None, prompt: str) -> str:
-    payload = json.dumps(
-        {"v": KEY_VERSION, "provider": identity, "system": system, "prompt": prompt},
-        sort_keys=True,
-        ensure_ascii=False,
-    )
+def cache_key(identity: dict[str, Any], *, system: str | None, prompt: str, sample: int = 0) -> str:
+    """``sample`` is the repeat index: each repeat of a case caches its own completion, so a
+    cached re-run replays the same N samples instead of one sample N times. Sample 0 keeps the
+    pre-``repeats`` key, so existing cache entries still hit."""
+    data: dict[str, Any] = {
+        "v": KEY_VERSION,
+        "provider": identity,
+        "system": system,
+        "prompt": prompt,
+    }
+    if sample:
+        data["sample"] = sample
+    payload = json.dumps(data, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 

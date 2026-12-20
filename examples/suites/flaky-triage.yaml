@@ -1,0 +1,36 @@
+# Sampling demo: each ticket is answered 5 times. `steady` is deterministic; `jittery`
+# answers "I'm not sure." on ~8% of samples (reproducibly, via a seeded hash), which a
+# single-sample run could easily miss or blame on the wrong case. Offline, no API key.
+#
+#   llm-eval run examples/suites/flaky-triage.yaml --baseline none
+#
+# The table then shows pass^5 (share of tickets that passed on all 5 samples) and the
+# flaky tickets; `thresholds.max_flaky_rate` turns flakiness into a CI gate.
+name: flaky-triage
+description: Same tickets, sampled 5x per case to expose non-deterministic answers.
+repeats: 5
+dataset:
+  path: ../data/tickets.jsonl
+prompts:
+  - id: v1
+    system: You are a support triage assistant. Answer with a single label.
+    template: |
+      Classify this ticket as one of: billing, bug, feature_request, account.
+      Ticket: {{ticket}}
+models:
+  - id: steady
+    provider: mock
+    mode: expected
+    pricing: {input_per_mtok: 4, output_per_mtok: 20}
+  - id: jittery
+    provider: mock
+    mode: expected
+    noise_rate: 0.08
+    noise_seed: 7
+    pricing: {input_per_mtok: 4, output_per_mtok: 20}
+scorers:
+  - type: exact_match
+    name: label
+thresholds:
+  max_drop: 0.05
+  max_flaky_rate: 0.5

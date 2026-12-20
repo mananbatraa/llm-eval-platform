@@ -84,6 +84,7 @@ class MockModelSpec(_Strict):
 
     ``mode``: ``expected`` echoes the case's expected value, ``echo`` returns the rendered
     prompt, ``static`` returns ``text``. ``responses`` overrides the output per case id.
+    ``noise_rate`` simulates a non-deterministic model (reproducibly) for ``repeats`` demos.
     """
 
     id: str = Field(pattern=_ID_RE)
@@ -92,6 +93,14 @@ class MockModelSpec(_Strict):
     text: str = ""
     responses: dict[str, str] = Field(default_factory=dict)
     latency_ms: float = Field(default=0.0, ge=0)
+    noise_rate: float = Field(
+        default=0.0,
+        ge=0,
+        le=1,
+        description="Chance (per case and repeat) of answering `noise_text` instead",
+    )
+    noise_text: str = "I'm not sure."
+    noise_seed: int = 0
     pricing: Price | None = Field(
         default=None, description="Pretend price, so demos and tests can show costs"
     )
@@ -207,6 +216,12 @@ class Thresholds(_Strict):
     max_cost_usd: float | None = Field(
         default=None, ge=0, description="Fail when the run's estimated spend exceeds this (USD)"
     )
+    max_flaky_rate: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="With repeats: fail when more than this share of a cell's cases are flaky",
+    )
 
 
 # --------------------------------------------------------------------------- suite
@@ -220,6 +235,12 @@ class Suite(_Strict):
     models: list[ModelSpec] = Field(min_length=1)
     scorers: list[ScorerSpec] = Field(min_length=1)
     thresholds: Thresholds = Field(default_factory=Thresholds)
+    repeats: int = Field(
+        default=1,
+        ge=1,
+        le=50,
+        description="Samples per case: run every cell N times to measure non-determinism",
+    )
 
     @model_validator(mode="after")
     def _unique_ids(self) -> Suite:
@@ -241,14 +262,28 @@ class Suite(_Strict):
         # hash: editing a price must not make otherwise identical runs incomparable.
         for model in data["models"]:
             model.pop("pricing", None)
-        if data["thresholds"].get("max_cost_usd") is None:
-            data["thresholds"].pop("max_cost_usd", None)
+        # Keep pre-``repeats`` hashes stable: a single sample is the old behaviour.
+        if data.get("repeats") == 1:
+            data.pop("repeats", None)
+        for optional in ("max_cost_usd", "max_flaky_rate"):
+            if data["thresholds"].get(optional) is None:
+                data["thresholds"].pop(optional, None)
         payload = json.dumps(data, sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
-    def select(self, models: list[str] | None = None, prompts: list[str] | None = None) -> Suite:
-        """Return a copy restricted to the given model / prompt ids."""
+    def select(
+        self,
+        models: list[str] | None = None,
+        prompts: list[str] | None = None,
+        repeats: int | None = None,
+    ) -> Suite:
+        """Return a copy restricted to the given model / prompt ids (and, optionally, with a
+        different number of repeats per case)."""
         update: dict[str, Any] = {}
+        if repeats is not None:
+            if not 1 <= repeats <= 50:
+                raise SuiteError("repeats must be between 1 and 50")
+            update["repeats"] = repeats
         if models:
             unknown = set(models) - {m.id for m in self.models}
             if unknown:

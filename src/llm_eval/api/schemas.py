@@ -57,6 +57,7 @@ class SuiteFileOut(BaseModel):
     models: list[str] = Field(default_factory=list)
     prompts: list[str] = Field(default_factory=list)
     n_cases: int = 0
+    repeats: int = 1
 
 
 class TrendPoint(BaseModel):
@@ -75,6 +76,7 @@ class StartRunIn(BaseModel):
     models: list[str] | None = None
     prompts: list[str] | None = None
     label: str | None = Field(default=None, max_length=200)
+    repeats: int | None = Field(default=None, ge=1, le=50, description="Samples per case")
     cache: Literal["off", "use", "refresh"] | None = Field(
         default=None, description="Response cache mode (default: LLM_EVAL_CACHE_MODE)"
     )

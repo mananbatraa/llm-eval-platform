@@ -66,14 +66,20 @@ def _print_run(report: RunReport) -> None:
     for s in scorers:
         table.add_column(s, justify="right")
     table.add_column("pass", justify="right")
+    repeated = report.summary.repeats > 1
+    if repeated:
+        table.add_column(f"pass^{report.summary.repeats}", justify="right")
+        table.add_column("flaky", justify="right")
     table.add_column("errors", justify="right")
     table.add_column("p50 ms", justify="right")
     table.add_column("cost", justify="right")
     for key, cell in report.summary.cells.items():
+        extra = [_pct(cell.pass_all_rate), str(len(cell.flaky_cases))] if repeated else []
         table.add_row(
             key,
             *[_pct(cell.scorers[s].mean) if s in cell.scorers else "-" for s in scorers],
             _pct(cell.pass_rate),
+            *extra,
             str(cell.n_errors),
             "-" if cell.latency_p50_ms is None else f"{cell.latency_p50_ms:.0f}",
             usd(_sum_known(cell.cost_usd, cell.judge_cost_usd)),
@@ -84,6 +90,8 @@ def _print_run(report: RunReport) -> None:
         f"overall [bold]{_pct(summary.overall)}[/], pass rate "
         f"[bold]{_pct(summary.pass_rate)}[/], {report.duration_s or 0:.1f}s"
     )
+    if summary.repeats > 1:
+        line += f", {summary.repeats} repeats per case, {summary.n_flaky} flaky"
     if summary.cost_usd is not None:
         line += f", est. cost [bold]{usd(summary.cost_usd)}[/]"
     if summary.n_cached:
@@ -125,6 +133,7 @@ def _print_comparison(cmp: Comparison) -> None:
     console.print(
         f"cases: {c['regressed_cases']} regressed, {c['fixed_cases']} fixed, "
         f"{c['changed_cases']} changed"
+        + (f", {c['flaky_cases']} flaky" if c.get("flaky_cases") else "")
     )
     if cmp.passed:
         console.print("[green]no regressions[/]")
@@ -181,6 +190,10 @@ def run(
         bool, typer.Option("--fail-on-regression", help="Exit 1 when the gate fails")
     ] = False,
     concurrency: Annotated[int | None, typer.Option(help="Parallel model calls")] = None,
+    repeats: Annotated[
+        int | None,
+        typer.Option(help="Samples per case (overrides the suite's `repeats`)", min=1, max=50),
+    ] = None,
     markdown: Annotated[Path | None, typer.Option(help="Write a Markdown report here")] = None,
     cache: Annotated[
         CacheModeOpt | None,
@@ -193,7 +206,7 @@ def run(
     """Run a suite, store it, compare it with a baseline and optionally gate on regressions."""
     settings = get_settings()
     try:
-        s = load_suite(suite).select(models=model, prompts=prompt)
+        s = load_suite(suite).select(models=model, prompts=prompt, repeats=repeats)
     except LLMEvalError as exc:
         err.print(f"[red]{exc}[/]")
         raise typer.Exit(2) from None

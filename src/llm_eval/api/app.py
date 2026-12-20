@@ -147,6 +147,7 @@ def create_app(
                     models=[m.id for m in s.models],
                     prompts=[p.id for p in s.prompts],
                     n_cases=len(s.dataset.cases),
+                    repeats=s.repeats,
                 )
             )
         return out
@@ -168,7 +169,7 @@ def create_app(
     @app.post("/api/runs", response_model=StartRunOut, status_code=status.HTTP_202_ACCEPTED)
     async def start_run(body: StartRunIn, repo: RepoDep) -> StartRunOut:
         suite = load_suite(_suite_path(body.suite_file)).select(
-            models=body.models, prompts=body.prompts
+            models=body.models, prompts=body.prompts, repeats=body.repeats
         )
         run_id = new_run_id()
         repo.start_run(run_id, suite.name, suite.config_hash(), label=body.label)
