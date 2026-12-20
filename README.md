@@ -22,6 +22,13 @@ puts the outputs of two runs side by side.
 - **Providers**: Claude through the official Anthropic SDK, plus a deterministic `mock` provider
   so suites run offline, in tests and in CI without an API key.
 - **Storage**: runs and per-case results in SQLite (default) or Postgres, via SQLAlchemy.
+- **Cost tracking**: every result records the estimated price of its model call and of the
+  LLM-judge calls that graded it, from the token counts the API reports and a built-in Claude
+  price table (overridable per model). Runs, cells, the CLI, Markdown reports and the dashboard
+  show spend, and `max_cost_usd` turns a budget into a gate.
+- **Response cache**: `--cache use` replays the output of an identical earlier model call
+  (same model, settings, system prompt and prompt) instead of paying for it again, so re-running
+  a suite after changing only a scorer or a threshold is free.
 - **Regression detection**: per-scorer mean deltas with a **paired bootstrap 95% CI**, per-case
   pass→fail flips, optional significance requirement, and absolute score floors.
 - **CLI + GitHub Action**: `llm-eval run --fail-on-regression` exits 1 on a regression and writes a
@@ -40,6 +47,7 @@ flowchart LR
     end
     subgraph Engine["llm_eval (Python)"]
       L[suite loader<br/>pydantic validation] --> R[async runner<br/>semaphore · timeouts]
+      R --> K[(response cache)]
       R --> P{providers}
       P -->|anthropic SDK| C[(Claude API)]
       P --> M[mock]
@@ -63,7 +71,9 @@ flowchart LR
 | `src/llm_eval/suite.py` | YAML schema (pydantic), dataset loading, templating, config hash |
 | `src/llm_eval/providers/` | `Provider` protocol, Claude provider, mock provider |
 | `src/llm_eval/scorers/` | The scorers and their registry |
-| `src/llm_eval/runner.py` | Runs the cross product concurrently and isolates failures |
+| `src/llm_eval/runner.py` | Runs the cross product concurrently, isolates failures, prices each call |
+| `src/llm_eval/pricing.py` | Built-in Claude price table and cost arithmetic |
+| `src/llm_eval/storage/cache.py` | Response cache (cache keys, SQL-backed store, stats) |
 | `src/llm_eval/results.py` | Result models and aggregation (per cell, per scorer, latency percentiles) |
 | `src/llm_eval/regression.py` | Run comparison, bootstrap CIs, gate decision |
 | `src/llm_eval/storage/` | SQLAlchemy models and repository |
@@ -118,6 +128,7 @@ models:
     model: claude-opus-5-5
     max_tokens: 1024
     effort: low                        # low | medium | high | xhigh | max
+    # pricing: {input_per_mtok: 4, output_per_mtok: 20}  # only to override the built-in table
   - id: offline
     provider: mock                     # expected | echo | static, plus per-case `responses`
 scorers:
@@ -133,6 +144,7 @@ thresholds:
   max_drop: 0.05                       # fail when any scorer mean drops more than 5 points
   min_score: {label: 0.8}              # absolute floor, checked even without a baseline
   require_significant: false           # true: also require the bootstrap CI to exclude 0
+  max_cost_usd: 2.50                   # fail when the run's estimated spend exceeds this
 ```
 
 `llm-eval schema` prints the full JSON Schema of the suite format, for editor validation.
@@ -146,6 +158,33 @@ thresholds:
 | `embedding_similarity` | `threshold`, `embedder: hashing\|sentence-transformers`, `embedder_model` |
 | `llm_judge` | `rubric`, `model` (default `LLM_EVAL_JUDGE_MODEL`), `pass_score` (1-5), `effort`, `include_expected` |
 | `python` | `function: package.module:func`, `params`. The function gets a `ScoreContext` and returns a `Score`, float, bool or dict |
+
+## Costs and the response cache
+
+Each result stores `cost_usd` (its model call) and `judge_cost_usd` (the `llm_judge` calls that
+scored it). Prices come from a built-in table of current Claude models at first-party API rates
+(`src/llm_eval/pricing.py`); a dated snapshot id resolves to its base model, and when a server-side
+fallback answers, the model that actually answered is priced. Add `pricing:` to a model to
+override the table, for example for partner-platform rates or for a mock model in a demo. A model
+with no known price shows its cost as unknown (`-`), never as $0, and `llm-eval run` warns about
+it. Costs are estimates from reported token counts.
+
+```bash
+llm-eval run suite.yaml --cache use       # replay identical calls, store new ones
+llm-eval run suite.yaml --cache refresh   # call the model again and overwrite the cache
+llm-eval cache stats                      # entries and replays
+llm-eval cache clear --older-than-days 30
+```
+
+The cache key is a SHA-256 of the provider identity (model, `max_tokens`, `effort`,
+`fallbacks`), the system prompt and the rendered prompt, so any change that could alter an output
+misses. The suite's own model `id` is a label and is not part of the key. Cached results are
+marked `cached` and cost nothing in the run's spend; the run reports what they saved instead.
+Judges are always called fresh, because grading is what you usually iterate on. The cache is off
+by default: an eval of a non-deterministic model should usually sample it again, so replaying is
+something you opt into (`--cache`, `LLM_EVAL_CACHE_MODE`, or the dashboard's "Reuse cached
+outputs" box). The `mock` provider is never cached. If the cache's database fails, the runner logs
+a warning and calls the model, so a cache problem never fails a run.
 
 ## CI regression gate
 
@@ -205,6 +244,14 @@ finishes.
 - **Comparable runs.** Each run stores a hash of its resolved suite config. The comparison warns
   when the two hashes differ, because then a delta may come from a changed suite rather than a
   changed model.
+- **Unknown cost is not zero.** Spend is summed only over results with a known price, and a run
+  with none reports no cost at all. A budget gate therefore never passes because a price is
+  missing from the table by accident; the CLI warns about unpriced models instead.
+- **Prices stay out of the config hash.** Changing a price or a budget does not change what the
+  models produce, so it does not make otherwise identical runs incomparable.
+- **Schema upgrades in place.** New releases add only nullable columns, and `create_schema`
+  adds any missing ones with `ALTER TABLE`, so a database from an earlier version keeps working
+  without a migration tool.
 - **Baselines without infrastructure.** CI runners are ephemeral, so the gate can compare against
   a committed JSON export as well as against the latest run in a shared database.
 
@@ -216,6 +263,7 @@ All settings are environment variables (or `.env`, see `.env.example`):
 |---|---|---|
 | `LLM_EVAL_DATABASE_URL` | `sqlite:///./llm_eval.db` | SQLAlchemy URL (`postgresql+psycopg://...` for Postgres) |
 | `LLM_EVAL_JUDGE_MODEL` | `claude-opus-5-5` | Default model for `llm_judge` scorers |
+| `LLM_EVAL_CACHE_MODE` | `off` | Response cache: `off`, `use` or `refresh` |
 | `LLM_EVAL_MAX_CONCURRENCY` | `8` | Parallel model calls per run |
 | `LLM_EVAL_REQUEST_TIMEOUT_S` | `120` | Per-call timeout (model and scorer) |
 | `LLM_EVAL_SUITES_DIR` | `examples/suites` | Suite files the API may start runs from |
