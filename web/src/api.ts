@@ -62,7 +62,7 @@ export const api = {
   ) => request<ResultPage>(`/api/runs/${encodeURIComponent(id)}/results${qs(params)}`, { signal }),
   compare: (base: string, head: string, maxDrop?: number, signal?: AbortSignal) =>
     request<Comparison>(`/api/compare${qs({ base, head, max_drop: maxDrop })}`, { signal }),
-  startRun: (body: { suite_file: string; models?: string[]; label?: string; cache?: "off" | "use" | "refresh" }) =>
+  startRun: (body: { suite_file: string; models?: string[]; label?: string; cache?: "off" | "use" | "refresh"; repeats?: number }) =>
     request<{ run_id: string; status: string }>("/api/runs", { method: "POST", body: JSON.stringify(body) }),
   deleteRun: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

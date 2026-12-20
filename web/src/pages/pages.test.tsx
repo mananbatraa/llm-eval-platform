@@ -73,6 +73,26 @@ describe("SuitesPage", () => {
     expect(JSON.parse(String(post[1]!.body))).toMatchObject({ suite_file: "triage.yaml", cache: "use" });
   });
 
+  it("sends samples per case when set and shows a suite's default", async () => {
+    const fetch = mockFetch([
+      [/\/api\/suites$/, () => []],
+      [/\/api\/suite-files/, () => [{ file: "flaky.yaml", name: "flaky", valid: true, error: null, models: ["m"], prompts: ["v1"], n_cases: 12, repeats: 5 }]],
+      [/\/api\/runs$/, () => ({ run_id: "s1", status: "running" })],
+      [/\/api\/runs\/s1/, () => run("s1")],
+    ]);
+    renderAt("/");
+    const select = await screen.findByLabelText("Suite file");
+    expect(within(select).getByText("flaky.yaml (12 cases × 5 samples)")).toBeInTheDocument();
+    await userEvent.selectOptions(select, "flaky.yaml");
+    const samples = screen.getByLabelText("Samples per case");
+    expect(samples).toHaveAttribute("placeholder", "5");
+    await userEvent.type(samples, "3");
+    await userEvent.click(screen.getByRole("button", { name: "Run" }));
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/runs/s1"));
+    const post = fetch.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toMatchObject({ suite_file: "flaky.yaml", repeats: 3 });
+  });
+
   it("shows an empty state and API errors", async () => {
     mockFetch([[/\/api\/suites$/, () => []], [/\/api\/suite-files/, () => new Response("{}", { status: 500, statusText: "Server Error" })]]);
     renderAt("/");
@@ -150,6 +170,45 @@ describe("RunPage", () => {
     expect(screen.getByText(/cost \$0 \+ judge \$0\.0010/)).toBeVisible();
   });
 
+  it("shows pass^k, flaky cases and sample numbers for repeated runs", async () => {
+    const base = run("rr");
+    const c = { ...cell("v1", "opus", 0.8, { label: 0.8 }), repeats: 3, n_samples: 12, pass_all_rate: 0.5, flaky_cases: ["t01", "t02"] };
+    const sampled = run("rr", { summary: { ...base.summary, cells: { "v1/opus": c }, repeats: 3, n_flaky: 2 } });
+    const items = [
+      { ...results.items[0], repeat: 0 },
+      { ...results.items[0], repeat: 1 },
+    ];
+    const fetch = mockFetch([
+      [/\/api\/runs\/rr\/results/, () => ({ total: 2, items })],
+      [/\/api\/runs\/rr$/, () => sampled],
+      [/\/api\/runs\?suite=triage/, () => [sampled]],
+    ]);
+    renderAt("/runs/rr");
+    const table = await screen.findByRole("table", { name: "scores per prompt and model" });
+    expect(within(table).getByText("pass^3")).toBeInTheDocument();
+    expect(within(table).getByText("50.0%")).toBeInTheDocument();
+    expect(within(table).getByTitle("t01, t02")).toHaveTextContent("2");
+    expect(screen.getByText("3 per case, 2 flaky")).toBeInTheDocument();
+    expect(await screen.findByText("#1")).toHaveAttribute("title", "Sample 1 of 3");
+    expect(screen.getByText("#2")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Outcome"), "flaky");
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).includes("outcome=flaky"))).toBe(true));
+  });
+
+  it("hides sample columns for single-sample runs", async () => {
+    mockFetch([
+      [/\/api\/runs\/r1\/results/, () => results],
+      [/\/api\/runs\/r1$/, () => run("r1")],
+      [/\/api\/runs\?suite=triage/, () => [run("r1")]],
+    ]);
+    renderAt("/runs/r1");
+    const table = await screen.findByRole("table", { name: "scores per prompt and model" });
+    expect(within(table).queryByText(/pass\^/)).toBeNull();
+    expect(screen.queryByRole("option", { name: "flaky cases" })).toBeNull();
+    expect(await screen.findByText("t01")).toBeInTheDocument();
+    expect(screen.queryByText("#1")).toBeNull();
+  });
+
   it("polls while a run is executing", async () => {
     let calls = 0;
     mockFetch([
@@ -201,6 +260,15 @@ describe("ComparePage", () => {
     renderAt("/compare?base=r1&head=r2");
     const line = await screen.findByText(/Estimated cost/);
     expect(line).toHaveTextContent("Estimated cost $0.5000 → $2.00 (over budget)");
+  });
+
+  it("marks flaky cases and shows sample pass rates", async () => {
+    const flakyCase = { ...comparison.cases[0], head_flaky: true, base_pass_rate: 1, head_pass_rate: 1 / 3 };
+    mockFetch([[/\/api\/compare/, () => ({ ...comparison, cases: [flakyCase], counts: { ...comparison.counts, flaky_cases: 1 } })]]);
+    renderAt("/compare?base=r1&head=r2");
+    expect(await screen.findByText(/1 flaky in head/)).toBeInTheDocument();
+    expect(screen.getByText("flaky")).toHaveAttribute("title", "Passed on some samples and failed on others");
+    expect(screen.getByText("samples passed 100.0% → 33.3%")).toBeInTheDocument();
   });
 
   it("asks for two runs when parameters are missing", () => {

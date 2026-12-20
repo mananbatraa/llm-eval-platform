@@ -60,3 +60,23 @@ test("runs of priced models show their estimated cost", async ({ page }) => {
   const scores = page.getByRole("table", { name: "scores per prompt and model" });
   await expect(scores.getByRole("columnheader", { name: "cost" })).toBeVisible();
 });
+
+test("sample every case several times and inspect the flaky ones", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Suite file").selectOption("flaky-triage.yaml");
+  await page.getByLabel("jittery").check();
+  await page.getByLabel("Samples per case").fill("3");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+
+  await expect(page).toHaveURL(/\/runs\//);
+  const scores = page.getByRole("table", { name: "scores per prompt and model" });
+  await expect(scores).toContainText("pass^3");
+  await expect(scores).toContainText("83.3%");
+  await expect(page.getByText("3 per case, 2 flaky")).toBeVisible();
+
+  await page.getByLabel("Outcome").selectOption("flaky");
+  // two flaky tickets x three samples each
+  await expect(page.getByText("6 results")).toBeVisible();
+  await expect(page.locator("li.result summary").getByText("I'm not sure.").first()).toBeVisible();
+  await expect(page.locator("li.result .tag", { hasText: "#3" }).first()).toBeVisible();
+});

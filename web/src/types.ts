@@ -31,6 +31,12 @@ export interface CellSummary {
   cost_usd?: number | null;
   judge_cost_usd?: number | null;
   saved_usd?: number | null;
+  /** Samples per case (1 unless the suite sets `repeats`). */
+  repeats?: number;
+  n_samples?: number;
+  /** pass^k: share of cases that passed on every repeat; null without repeats. */
+  pass_all_rate?: number | null;
+  flaky_cases?: string[];
 }
 
 export interface RunSummary {
@@ -42,6 +48,8 @@ export interface RunSummary {
   n_cached?: number;
   cost_usd?: number | null;
   saved_usd?: number | null;
+  repeats?: number;
+  n_flaky?: number;
 }
 
 export interface Run {
@@ -64,6 +72,7 @@ export interface CaseResult {
   case_id: string;
   prompt_id: string;
   model_id: string;
+  repeat?: number;
   vars: Record<string, unknown>;
   expected: unknown;
   rendered_prompt: string;
@@ -102,6 +111,7 @@ export interface SuiteFile {
   models: string[];
   prompts: string[];
   n_cases: number;
+  repeats?: number;
 }
 
 export interface TrendPoint {
@@ -145,6 +155,9 @@ export interface CaseDiff {
   head_output: string | null;
   base_error: string | null;
   head_error: string | null;
+  base_pass_rate?: number | null;
+  head_pass_rate?: number | null;
+  head_flaky?: boolean;
   scorer_deltas: Record<string, number>;
 }
 
@@ -162,4 +175,5 @@ export interface Comparison {
   base_cost_usd?: number | null;
   head_cost_usd?: number | null;
   over_budget?: boolean;
+  too_flaky?: string[];
 }

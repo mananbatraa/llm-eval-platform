@@ -48,6 +48,7 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
   const [models, setModels] = useState<string[]>([]);
   const [label, setLabel] = useState("");
   const [useCache, setUseCache] = useState(false);
+  const [repeats, setRepeats] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
 
@@ -65,6 +66,7 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
         models: models.length ? models : undefined,
         label: label || undefined,
         cache: useCache ? "use" : undefined,
+        repeats: repeats ? Number(repeats) : undefined,
       });
       onStarted();
       navigate(`/runs/${encodeURIComponent(res.run_id)}`);
@@ -90,12 +92,13 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
             onChange={(e) => {
               setFile(e.target.value);
               setModels([]);
+              setRepeats("");
             }}
           >
             <option value="">Choose…</option>
             {valid.map((f) => (
               <option key={f.file} value={f.file}>
-                {f.file} ({f.n_cases} cases)
+                {f.file} ({f.n_cases} cases{(f.repeats ?? 1) > 1 ? ` × ${f.repeats} samples` : ""})
               </option>
             ))}
           </select>
@@ -118,6 +121,18 @@ function StartRun({ onStarted }: { onStarted: () => void }) {
         <label>
           Label
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="optional" maxLength={200} />
+        </label>
+        <label title="Run every case this many times to measure how consistent the model is">
+          Samples per case
+          <input
+            type="number"
+            min={1}
+            max={50}
+            value={repeats}
+            onChange={(e) => setRepeats(e.target.value)}
+            placeholder={String(selected?.repeats ?? 1)}
+            className="narrow"
+          />
         </label>
         <label className="check" title="Replay outputs of identical earlier model calls instead of paying for them again">
           <input type="checkbox" checked={useCache} onChange={(e) => setUseCache(e.target.checked)} />

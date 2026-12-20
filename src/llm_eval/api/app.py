@@ -208,7 +208,7 @@ def create_app(
         run_id: str,
         repo: RepoDep,
         cell: str | None = None,
-        outcome: Literal["passed", "failed", "error"] | None = None,
+        outcome: Literal["passed", "failed", "error", "flaky"] | None = None,
         q: Annotated[str | None, Query(max_length=200)] = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -223,6 +223,13 @@ def create_app(
             rows = [r for r in rows if not r.passed]
         elif outcome == "error":
             rows = [r for r in rows if r.error]
+        elif outcome == "flaky":
+            flaky = {
+                (key, case_id)
+                for key, c in report.summary.cells.items()
+                for case_id in c.flaky_cases
+            }
+            rows = [r for r in rows if (r.cell, r.case_id) in flaky]
         if q:
             needle = q.casefold()
             rows = [

@@ -216,4 +216,10 @@ def test_start_run_with_repeats(setup):
     assert (cell["n_cases"], cell["repeats"], cell["n_samples"]) == (12, 2, 24)
     items = client.get(f"/api/runs/{run['id']}/results", params={"limit": 200}).json()["items"]
     assert sorted({i["repeat"] for i in items}) == [0, 1]
+    flaky = set(cell["flaky_cases"])
+    assert flaky  # the seeded noise makes at least one ticket flaky
+    params = {"outcome": "flaky", "limit": 200}
+    got = client.get(f"/api/runs/{run['id']}/results", params=params).json()["items"]
+    assert {i["case_id"] for i in got} == flaky
+    assert len(got) == 2 * len(flaky)
     assert client.post("/api/runs", json={**body, "repeats": 0}).status_code == 422

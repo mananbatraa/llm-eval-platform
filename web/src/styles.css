@@ -108,6 +108,7 @@ button.link { background: none; border: none; color: var(--accent); padding: 0 0
 fieldset { border: 1px solid var(--border); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 0.75rem; padding: 0.35rem 0.6rem; }
 fieldset legend { font-size: 0.8rem; color: var(--text-secondary); }
 fieldset.chips { border: none; padding: 0; }
+.start-form input.narrow { width: 6rem; }
 .start-form { display: flex; flex-wrap: wrap; gap: 0.9rem; align-items: end; }
 
 .table-wrap { overflow-x: auto; }

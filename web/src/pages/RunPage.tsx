@@ -67,6 +67,14 @@ function RunMeta({ run }: { run: Run }) {
           </span>
         )}
       </dd>
+      {(run.summary.repeats ?? 1) > 1 && (
+        <>
+          <dt>samples</dt>
+          <dd>
+            {run.summary.repeats} per case, {run.summary.n_flaky ?? 0} flaky
+          </dd>
+        </>
+      )}
       <dt>config</dt>
       <dd className="mono">{run.suite_hash}</dd>
     </dl>
@@ -76,6 +84,7 @@ function RunMeta({ run }: { run: Run }) {
 function CellTable({ run }: { run: Run }) {
   const cells = Object.entries(run.summary.cells);
   const scorers = [...new Set(cells.flatMap(([, c]) => Object.keys(c.scorers)))].sort();
+  const repeats = run.summary.repeats ?? 1;
   return (
     <section className="panel">
       <h2>
@@ -94,6 +103,16 @@ function CellTable({ run }: { run: Run }) {
                 </th>
               ))}
               <th className="num">pass</th>
+              {repeats > 1 && (
+                <>
+                  <th className="num" title={`Share of cases that passed on all ${repeats} samples`}>
+                    pass^{repeats}
+                  </th>
+                  <th className="num" title="Cases that passed on some samples and failed on others">
+                    flaky
+                  </th>
+                </>
+              )}
               <th className="num">errors</th>
               <th className="num">p50</th>
               <th className="num">p95</th>
@@ -114,6 +133,14 @@ function CellTable({ run }: { run: Run }) {
                   </td>
                 ))}
                 <td className="num">{pct(c.pass_rate)}</td>
+                {repeats > 1 && (
+                  <>
+                    <td className="num">{pct(c.pass_all_rate)}</td>
+                    <td className="num" title={c.flaky_cases?.join(", ") || undefined}>
+                      {c.flaky_cases?.length ?? 0}
+                    </td>
+                  </>
+                )}
                 <td className="num">{c.n_errors}</td>
                 <td className="num">{ms(c.latency_p50_ms)}</td>
                 <td className="num">{ms(c.latency_p95_ms)}</td>
@@ -191,6 +218,7 @@ function Results({ run }: { run: Run }) {
             <option value="failed">failed</option>
             <option value="passed">passed</option>
             <option value="error">errors</option>
+            {(run.summary.repeats ?? 1) > 1 && <option value="flaky">flaky cases</option>}
           </select>
         </label>
         <label>
@@ -203,7 +231,7 @@ function Results({ run }: { run: Run }) {
       {results.data?.items.length === 0 && <Empty>No results match.</Empty>}
       <ul className="results">
         {results.data?.items.map((r) => (
-          <ResultRow key={`${r.prompt_id}/${r.model_id}/${r.case_id}`} r={r} />
+          <ResultRow key={`${r.prompt_id}/${r.model_id}/${r.case_id}/${r.repeat ?? 0}`} r={r} repeats={run.summary.repeats ?? 1} />
         ))}
       </ul>
       {total > PAGE && (
@@ -223,7 +251,7 @@ function Results({ run }: { run: Run }) {
   );
 }
 
-function ResultRow({ r }: { r: CaseResult }) {
+function ResultRow({ r, repeats }: { r: CaseResult; repeats: number }) {
   return (
     <li className="result">
       <details>
@@ -232,6 +260,11 @@ function ResultRow({ r }: { r: CaseResult }) {
             {r.error ? "error" : r.passed_all ? "pass" : "fail"}
           </Badge>
           <span className="mono">{r.case_id}</span>
+          {repeats > 1 && (
+            <span className="tag" title={`Sample ${(r.repeat ?? 0) + 1} of ${repeats}`}>
+              #{(r.repeat ?? 0) + 1}
+            </span>
+          )}
           {r.cached && (
             <span className="tag" title="Output replayed from the response cache">
               cached

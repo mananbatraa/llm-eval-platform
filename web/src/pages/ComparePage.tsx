@@ -48,7 +48,8 @@ export function ComparePage() {
             <strong>{c.passed ? "✓ No regressions" : "✕ Regression detected"}</strong>
             <span>
               {c.counts.regressed_cases} case(s) went pass → fail, {c.counts.fixed_cases} fail → pass,{" "}
-              {c.counts.changed_cases} changed.
+              {c.counts.changed_cases} changed
+              {!!c.counts.flaky_cases && `, ${c.counts.flaky_cases} flaky in head`}.
             </span>
             <label className="small">
               allowed drop
@@ -185,6 +186,11 @@ function CaseDiffRow({ d }: { d: CaseDiff }) {
         <summary>
           <Badge status={d.change} />
           <span className="mono">{d.case_id}</span>
+          {d.head_flaky && (
+            <span className="tag" title="Passed on some samples and failed on others">
+              flaky
+            </span>
+          )}
           <span className="muted mono small">{d.cell}</span>
           <span className="grow small">
             {Object.entries(d.scorer_deltas)
@@ -194,6 +200,7 @@ function CaseDiffRow({ d }: { d: CaseDiff }) {
           <span className="num small">
             {pct(d.base_overall)} → {pct(d.head_overall)}
           </span>
+          {samplesPassed(d) && <span className="muted small">{samplesPassed(d)}</span>}
         </summary>
         <div className="pair">
           <div>
@@ -208,4 +215,13 @@ function CaseDiffRow({ d }: { d: CaseDiff }) {
       </details>
     </li>
   );
+}
+
+/** "passed 3/3 → 1/3 samples"-style hint, only when the runs sampled cases more than once. */
+function samplesPassed(d: CaseDiff): string | null {
+  const b = d.base_pass_rate;
+  const h = d.head_pass_rate;
+  const partial = (v: number | null | undefined) => v != null && v > 0 && v < 1;
+  if (!partial(b) && !partial(h)) return null;
+  return `samples passed ${pct(b ?? null)} → ${pct(h ?? null)}`;
 }
