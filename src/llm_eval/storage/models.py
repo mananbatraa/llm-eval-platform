@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -53,8 +53,27 @@ class ResultRow(Base):
     latency_ms: Mapped[float | None] = mapped_column(Float)
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    judge_cost_usd: Mapped[float | None] = mapped_column(Float)
+    cached: Mapped[bool | None] = mapped_column(Boolean, default=False)
     overall: Mapped[float] = mapped_column(Float, default=0.0)
     passed: Mapped[bool] = mapped_column(default=False)
     scores: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     run: Mapped[RunRow] = relationship(back_populates="results")
+
+
+class CompletionCacheRow(Base):
+    """A stored model completion, keyed by a hash of everything that shapes the output."""
+
+    __tablename__ = "completion_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(200))
+    text: Mapped[str] = mapped_column(Text)
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    stop_reason: Mapped[str | None] = mapped_column(String(32))
+    latency_ms: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    hits: Mapped[int] = mapped_column(Integer, default=0)

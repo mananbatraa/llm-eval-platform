@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -16,10 +18,10 @@ from rich.table import Table
 from llm_eval.config import Settings, get_settings
 from llm_eval.errors import LLMEvalError
 from llm_eval.regression import Comparison, compare
-from llm_eval.report import comparison_markdown, run_markdown
+from llm_eval.report import comparison_markdown, run_markdown, usd
 from llm_eval.results import RunReport
 from llm_eval.service import execute, git_info, load_report_file, resolve_baseline
-from llm_eval.storage import Repository
+from llm_eval.storage import CacheMode, Repository, SqlCompletionCache
 from llm_eval.suite import Thresholds, load_suite
 
 app = typer.Typer(
@@ -30,6 +32,13 @@ app = typer.Typer(
 console = Console(highlight=False)
 err = Console(stderr=True, highlight=False)
 
+
+class CacheModeOpt(StrEnum):
+    off = "off"
+    use = "use"
+    refresh = "refresh"
+
+
 DbOpt = Annotated[
     str | None, typer.Option("--db", help="Database URL (default: $LLM_EVAL_DATABASE_URL)")
 ]
@@ -39,6 +48,11 @@ def _repo(db: str | None, settings: Settings) -> Repository:
     repo = Repository(db or settings.database_url)
     repo.create_schema()
     return repo
+
+
+def _sum_known(*values: float | None) -> float | None:
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
 
 
 def _pct(v: float | None) -> str:
@@ -54,6 +68,7 @@ def _print_run(report: RunReport) -> None:
     table.add_column("pass", justify="right")
     table.add_column("errors", justify="right")
     table.add_column("p50 ms", justify="right")
+    table.add_column("cost", justify="right")
     for key, cell in report.summary.cells.items():
         table.add_row(
             key,
@@ -61,12 +76,30 @@ def _print_run(report: RunReport) -> None:
             _pct(cell.pass_rate),
             str(cell.n_errors),
             "-" if cell.latency_p50_ms is None else f"{cell.latency_p50_ms:.0f}",
+            usd(_sum_known(cell.cost_usd, cell.judge_cost_usd)),
         )
     console.print(table)
-    console.print(
-        f"overall [bold]{_pct(report.summary.overall)}[/], pass rate "
-        f"[bold]{_pct(report.summary.pass_rate)}[/], {report.duration_s or 0:.1f}s"
+    summary = report.summary
+    line = (
+        f"overall [bold]{_pct(summary.overall)}[/], pass rate "
+        f"[bold]{_pct(summary.pass_rate)}[/], {report.duration_s or 0:.1f}s"
     )
+    if summary.cost_usd is not None:
+        line += f", est. cost [bold]{usd(summary.cost_usd)}[/]"
+    if summary.n_cached:
+        line += f", {summary.n_cached} cached (saved {usd(summary.saved_usd)})"
+    console.print(line)
+    unpriced = sorted(
+        key
+        for key, cell in summary.cells.items()
+        if cell.cost_usd is None and cell.n_cases > cell.n_errors
+    )
+    if unpriced:
+        err.print(
+            "[yellow]no price known for "
+            + ", ".join(unpriced)
+            + " (add `pricing:` to the model in the suite to track its cost)[/]"
+        )
 
 
 def _print_comparison(cmp: Comparison) -> None:
@@ -149,6 +182,13 @@ def run(
     ] = False,
     concurrency: Annotated[int | None, typer.Option(help="Parallel model calls")] = None,
     markdown: Annotated[Path | None, typer.Option(help="Write a Markdown report here")] = None,
+    cache: Annotated[
+        CacheModeOpt | None,
+        typer.Option(
+            help="Response cache: 'use' replays identical requests, 'refresh' re-calls and "
+            "overwrites (default: $LLM_EVAL_CACHE_MODE, else off)"
+        ),
+    ] = None,
 ) -> None:
     """Run a suite, store it, compare it with a baseline and optionally gate on regressions."""
     settings = get_settings()
@@ -157,7 +197,12 @@ def run(
     except LLMEvalError as exc:
         err.print(f"[red]{exc}[/]")
         raise typer.Exit(2) from None
-    needs_db = not no_store or (baseline != "none" and not baseline.endswith(".json"))
+    cache_mode: CacheMode = cache.value if cache is not None else settings.cache_mode
+    needs_db = (
+        not no_store
+        or cache_mode != "off"
+        or (baseline != "none" and not baseline.endswith(".json"))
+    )
     repo = _repo(db, settings) if needs_db else None
     store = None if no_store else repo
     sha, branch = git_info(suite.parent)
@@ -183,6 +228,8 @@ def run(
                 timeout_s=settings.request_timeout_s,
                 judge_model=settings.judge_model,
                 on_result=lambda done, _t, _r: progress.update(task, completed=done),
+                cache_repo=repo,
+                cache_mode=cache_mode,
             )
         )
     _print_run(report)
@@ -292,6 +339,32 @@ def export(
         raise typer.Exit(2) from None
     output.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     console.print(f"wrote {output} ({len(report.results)} results)")
+
+
+cache_app = typer.Typer(help="Inspect or clear the response cache.", no_args_is_help=True)
+app.add_typer(cache_app, name="cache")
+
+
+@cache_app.command("stats")
+def cache_stats(db: DbOpt = None) -> None:
+    """How many completions are cached and how often they were replayed."""
+    st = SqlCompletionCache(_repo(db, get_settings())).stats()
+    console.print(f"{st.entries} cached completions, {st.hits} replays")
+    if st.oldest and st.newest:
+        console.print(f"oldest {st.oldest:%Y-%m-%d %H:%M}, newest {st.newest:%Y-%m-%d %H:%M} UTC")
+
+
+@cache_app.command("clear")
+def cache_clear(
+    db: DbOpt = None,
+    older_than_days: Annotated[
+        float | None, typer.Option(min=0, help="Only entries older than this many days")
+    ] = None,
+) -> None:
+    """Delete cached completions (all, or only old ones)."""
+    age = timedelta(days=older_than_days) if older_than_days is not None else None
+    n = SqlCompletionCache(_repo(db, get_settings())).clear(older_than=age)
+    console.print(f"deleted {n} cached completion(s)")
 
 
 @app.command()

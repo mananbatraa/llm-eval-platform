@@ -17,6 +17,15 @@ def _delta(v: float | None) -> str:
     return f"{arrow}{v * 100:+.1f} pts"
 
 
+def usd(v: float | None) -> str:
+    """Dollar amount with enough precision for sub-cent eval runs."""
+    if v is None:
+        return "-"
+    if v == 0:
+        return "$0"
+    return f"${v:.4f}" if v < 1 else f"${v:,.2f}"
+
+
 def run_markdown(report: RunReport) -> str:
     lines = [
         f"### Eval `{report.suite_name}` · run `{report.id}`",
@@ -26,14 +35,29 @@ def run_markdown(report: RunReport) -> str:
         f" over {report.summary.n_results} results ({report.summary.n_errors} errors).",
         "",
     ]
+    if report.summary.cost_usd is not None or report.summary.n_cached:
+        cost = f"Estimated cost **{usd(report.summary.cost_usd)}**"
+        if report.summary.n_cached:
+            cost += (
+                f"; {report.summary.n_cached} output(s) replayed from cache"
+                f" (saved {usd(report.summary.saved_usd)})"
+            )
+        lines += [cost + ".", ""]
     scorers = sorted({s for c in report.summary.cells.values() for s in c.scorers})
-    lines.append("| cell | " + " | ".join(scorers) + " | pass | p50 ms |")
-    lines.append("|---|" + "---|" * (len(scorers) + 2))
+    lines.append("| cell | " + " | ".join(scorers) + " | pass | p50 ms | cost |")
+    lines.append("|---|" + "---|" * (len(scorers) + 3))
     for key, cell in report.summary.cells.items():
         vals = [_pct(cell.scorers[s].mean) if s in cell.scorers else "-" for s in scorers]
         p50 = "-" if cell.latency_p50_ms is None else f"{cell.latency_p50_ms:.0f}"
-        lines.append(f"| `{key}` | " + " | ".join(vals) + f" | {_pct(cell.pass_rate)} | {p50} |")
+        spend = _total_cost(cell.cost_usd, cell.judge_cost_usd)
+        tail = f" | {_pct(cell.pass_rate)} | {p50} | {usd(spend)} |"
+        lines.append(f"| `{key}` | " + " | ".join(vals) + tail)
     return "\n".join(lines) + "\n"
+
+
+def _total_cost(*values: float | None) -> float | None:
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
 
 
 def comparison_markdown(cmp: Comparison, *, max_cases: int = 10) -> str:
@@ -46,6 +70,8 @@ def comparison_markdown(cmp: Comparison, *, max_cases: int = 10) -> str:
         lines.append(f"- {r}")
     if cmp.reasons:
         lines.append("")
+    if cmp.base_cost_usd is not None and cmp.head_cost_usd is not None:
+        lines += [f"Cost: {usd(cmp.base_cost_usd)} -> {usd(cmp.head_cost_usd)}.", ""]
     rows = [d for d in cmp.scorers if d.status != "below_min"]
     if rows:
         lines += [

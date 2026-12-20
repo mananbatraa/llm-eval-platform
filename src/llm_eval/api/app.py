@@ -184,6 +184,7 @@ def create_app(
                     timeout_s=settings.request_timeout_s,
                     judge_model=settings.judge_model,
                     client_factory=client_factory,
+                    cache_mode=body.cache or settings.cache_mode,
                 )
             except Exception:  # execute() already marked the run failed
                 log.exception("run %s failed", run_id)

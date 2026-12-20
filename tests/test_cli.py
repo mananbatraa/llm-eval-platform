@@ -179,3 +179,46 @@ def test_example_suites_copyable(tmp_path: Path):
     shutil.copytree(EXAMPLES.parent, dest)
     res = cli.invoke(app, ["validate", str(dest / "suites" / "ticket-triage.yaml")])
     assert res.exit_code == 0
+
+
+def test_run_prints_estimated_cost(env: Path):
+    res = invoke("run", TRIAGE, "-m", "baseline", "--no-store", "--baseline", "none")
+    assert res.exit_code == 0, res.output
+    assert "est. cost $0.0006" in res.output
+    assert "cost ┃" in res.output
+
+
+def test_run_warns_about_unpriced_models(env: Path):
+    suite = env / "unpriced.yaml"
+    suite.write_text(
+        "name: unpriced\n"
+        "dataset: {cases: [{id: a, vars: {q: x}, expected: x}]}\n"
+        "prompts: [{id: p, template: '{{q}}'}]\n"
+        "models: [{id: m, provider: mock}]\n"
+        "scorers: [{type: exact_match}]\n"
+    )
+    res = cli.invoke(app, ["run", str(suite), "--no-store", "--baseline", "none"])
+    assert res.exit_code == 0, res.output
+    assert "no price known for p/m" in res.output
+
+
+def test_cache_commands(env: Path):
+    from llm_eval.providers import Completion
+    from llm_eval.storage import SqlCompletionCache
+
+    repo = Repository(f"sqlite:///{env / 'cli.db'}")
+    repo.create_schema()
+    SqlCompletionCache(repo).put("k", Completion(text="t", model="m", latency_ms=1.0))
+    stats = invoke("cache", "stats")
+    assert stats.exit_code == 0
+    assert "1 cached completions, 0 replays" in stats.output
+    assert "deleted 0" in invoke("cache", "clear", "--older-than-days", "1").output
+    assert "deleted 1" in invoke("cache", "clear").output
+
+
+def test_run_with_cache_needs_no_store(env: Path):
+    res = invoke(
+        "run", TRIAGE, "-m", "baseline", "--no-store", "--baseline", "none", "--cache", "use"
+    )
+    assert res.exit_code == 0, res.output
+    assert Repository(f"sqlite:///{env / 'cli.db'}").list_runs() == []

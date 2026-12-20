@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import statistics
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -31,11 +32,25 @@ class CaseResult(BaseModel):
     latency_ms: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cost_usd: float | None = Field(
+        default=None, description="Estimated price of the model call (what it cost when made)"
+    )
+    judge_cost_usd: float | None = Field(
+        default=None, description="Estimated price of the LLM-judge calls that scored it"
+    )
+    cached: bool = Field(default=False, description="Output replayed from the response cache")
     scores: dict[str, Score] = Field(default_factory=dict)
 
     @property
     def cell(self) -> str:
         return cell_key(self.prompt_id, self.model_id)
+
+    @property
+    def spend_usd(self) -> float | None:
+        """What producing this output cost in this run: nothing when it came from cache."""
+        if self.cost_usd is None:
+            return None
+        return 0.0 if self.cached else self.cost_usd
 
     @property
     def passed(self) -> bool:
@@ -70,6 +85,14 @@ class CellSummary(BaseModel):
     latency_p95_ms: float | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    n_cached: int = 0
+    cost_usd: float | None = Field(
+        default=None, description="Model spend for this run (cached outputs cost nothing)"
+    )
+    judge_cost_usd: float | None = None
+    saved_usd: float | None = Field(
+        default=None, description="What the cached outputs would have cost to regenerate"
+    )
 
 
 class RunSummary(BaseModel):
@@ -78,6 +101,11 @@ class RunSummary(BaseModel):
     pass_rate: float = 0.0
     n_results: int = 0
     n_errors: int = 0
+    n_cached: int = 0
+    cost_usd: float | None = Field(
+        default=None, description="Total estimated spend: model calls plus judges"
+    )
+    saved_usd: float | None = None
 
 
 class RunReport(BaseModel):
@@ -113,6 +141,12 @@ def _percentile(values: list[float], q: float) -> float:
     return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
 
 
+def _total(values: Iterable[float | None]) -> float | None:
+    """Sum of the known values; ``None`` when none is known (unknown is not $0)."""
+    known = [v for v in values if v is not None]
+    return round(sum(known), 6) if known else None
+
+
 def summarize(results: list[CaseResult], weights: dict[str, float] | None = None) -> RunSummary:
     by_cell: dict[str, list[CaseResult]] = defaultdict(list)
     for r in results:
@@ -146,6 +180,10 @@ def summarize(results: list[CaseResult], weights: dict[str, float] | None = None
             latency_p95_ms=_percentile(latencies, 0.95) if latencies else None,
             input_tokens=sum(r.input_tokens or 0 for r in rows),
             output_tokens=sum(r.output_tokens or 0 for r in rows),
+            n_cached=sum(r.cached for r in rows),
+            cost_usd=_total(r.spend_usd for r in rows),
+            judge_cost_usd=_total(r.judge_cost_usd for r in rows),
+            saved_usd=_total(r.cost_usd for r in rows if r.cached),
         )
     return RunSummary(
         cells=cells,
@@ -153,4 +191,9 @@ def summarize(results: list[CaseResult], weights: dict[str, float] | None = None
         pass_rate=(sum(r.passed for r in results) / len(results)) if results else 0.0,
         n_results=len(results),
         n_errors=sum(r.error is not None for r in results),
+        n_cached=sum(r.cached for r in results),
+        cost_usd=_total(
+            [c.cost_usd for c in cells.values()] + [c.judge_cost_usd for c in cells.values()]
+        ),
+        saved_usd=_total(c.saved_usd for c in cells.values()),
     )

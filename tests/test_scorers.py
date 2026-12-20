@@ -216,7 +216,12 @@ async def test_llm_judge_request_shape_and_verdict(fake_anthropic):
     assert s.value == pytest.approx(0.75)
     assert s.passed
     assert s.reason == "Accurate."
-    assert s.details == {"raw_score": 4, "judge_model": "claude-opus-5-5"}
+    assert s.details == {
+        "raw_score": 4,
+        "judge_model": "claude-opus-5-5",
+        "input_tokens": 12,
+        "output_tokens": 4,
+    }
 
     body = fake.requests[0]
     assert body["model"] == "claude-opus-5-5"

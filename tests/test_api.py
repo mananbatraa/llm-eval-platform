@@ -140,6 +140,21 @@ def test_start_run_in_background(setup):
     assert run["label"] == "ui"
     assert list(run["summary"]["cells"]) == ["v1/candidate"]
     assert len(repo.get_run(run_id).results) == 12
+    assert run["summary"]["cost_usd"] > 0  # the demo suite prices its mock models
+    item = client.get(f"/api/runs/{run_id}/results", params={"limit": 1}).json()["items"][0]
+    assert item["cost_usd"] > 0
+    assert item["cached"] is False
+
+
+def test_start_run_accepts_cache_mode(setup):
+    client, _, app = setup
+    body = {"suite_file": "ticket-triage.yaml", "models": ["baseline"], "cache": "use"}
+    res = client.post("/api/runs", json=body)
+    assert res.status_code == 202
+    client.portal.call(wait_for, app)
+    assert client.get(f"/api/runs/{res.json()['run_id']}").json()["status"] == "completed"
+    bad = client.post("/api/runs", json={**body, "cache": "sometimes"})
+    assert bad.status_code == 422
 
 
 @pytest.mark.parametrize(

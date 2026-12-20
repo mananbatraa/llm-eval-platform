@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,6 +21,10 @@ class Settings(BaseSettings):
     )
     judge_model: str = Field(
         default=DEFAULT_JUDGE_MODEL, description="Claude model used by llm_judge scorers"
+    )
+    cache_mode: Literal["off", "use", "refresh"] = Field(
+        default="off",
+        description="Response cache: off, use (replay identical requests) or refresh",
     )
     max_concurrency: int = Field(default=8, ge=1, le=256)
     request_timeout_s: float = Field(default=120.0, gt=0)

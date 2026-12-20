@@ -67,6 +67,9 @@ class Comparison(BaseModel):
     scorers: list[ScorerDiff]
     cases: list[CaseDiff]
     counts: dict[str, int]
+    base_cost_usd: float | None = None
+    head_cost_usd: float | None = None
+    over_budget: bool = False
 
 
 def bootstrap_ci(
@@ -138,6 +141,19 @@ def compare(
     floors = _floor_failures(head, thresholds)
     for f in floors:
         reasons.append(f"{f.cell} {f.scorer}: {f.head_mean:.3f} below the floor {f.min_score:.3f}")
+
+    # The budget is checked on the head alone, like the floors. An unknown cost (no price
+    # for the model) cannot exceed it; `llm-eval run` warns about unpriced models instead.
+    head_cost = head.summary.cost_usd
+    over_budget = (
+        thresholds.max_cost_usd is not None
+        and head_cost is not None
+        and head_cost > thresholds.max_cost_usd + EPS
+    )
+    if over_budget:
+        reasons.append(
+            f"estimated cost ${head_cost:.4f} exceeds the budget ${thresholds.max_cost_usd:.4f}"
+        )
 
     pairs: dict[str, str] = {}
     if base is not None:
@@ -226,6 +242,9 @@ def compare(
         scorers=scorer_diffs,
         cases=case_diffs,
         counts=counts,
+        base_cost_usd=base.summary.cost_usd if base else None,
+        head_cost_usd=head_cost,
+        over_budget=over_budget,
     )
 
 

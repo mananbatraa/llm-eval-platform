@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, delete, event, func, select
+from sqlalchemy import Engine, create_engine, delete, event, func, inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from llm_eval.errors import NotFoundError
@@ -31,6 +31,28 @@ def make_engine(url: str) -> Engine:
     return create_engine(url, pool_pre_ping=True)
 
 
+def add_missing_columns(engine: Engine) -> list[str]:
+    """``ALTER TABLE ... ADD COLUMN`` for every model column the live table lacks."""
+    added: list[str] = []
+    live = inspect(engine)
+    for table in Base.metadata.sorted_tables:
+        if not live.has_table(table.name):
+            continue
+        existing = {c["name"] for c in live.get_columns(table.name)}
+        for column in table.columns:
+            if column.name in existing:
+                continue
+            if column.primary_key or not column.nullable:
+                raise RuntimeError(
+                    f"cannot add required column {table.name}.{column.name} in place"
+                )
+            ddl = column.type.compile(dialect=engine.dialect)
+            with engine.begin() as conn:
+                conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{column.name}" {ddl}'))
+            added.append(f"{table.name}.{column.name}")
+    return added
+
+
 def _aware(dt: datetime | None) -> datetime | None:
     # SQLite drops tzinfo; everything is stored in UTC.
     if dt is not None and dt.tzinfo is None:
@@ -46,7 +68,13 @@ class Repository:
         self._sessions = sessionmaker(self.engine, expire_on_commit=False)
 
     def create_schema(self) -> None:
+        """Create missing tables, then add columns newer versions introduced.
+
+        Only additive, nullable changes are made in place, which keeps databases from
+        earlier releases readable without a migration tool.
+        """
         Base.metadata.create_all(self.engine)
+        add_missing_columns(self.engine)
 
     @contextmanager
     def session(self) -> Iterator[Session]:
@@ -126,6 +154,9 @@ class Repository:
                     latency_ms=r.latency_ms,
                     input_tokens=r.input_tokens,
                     output_tokens=r.output_tokens,
+                    cost_usd=r.cost_usd,
+                    judge_cost_usd=r.judge_cost_usd,
+                    cached=r.cached,
                     overall=r.overall(report.weights),
                     passed=r.passed,
                     scores={k: v.model_dump(mode="json") for k, v in r.scores.items()},
@@ -171,6 +202,9 @@ class Repository:
                     latency_ms=r.latency_ms,
                     input_tokens=r.input_tokens,
                     output_tokens=r.output_tokens,
+                    cost_usd=r.cost_usd,
+                    judge_cost_usd=r.judge_cost_usd,
+                    cached=bool(r.cached),
                     scores={k: Score.model_validate(v) for k, v in (r.scores or {}).items()},
                 )
                 for r in (results or [])

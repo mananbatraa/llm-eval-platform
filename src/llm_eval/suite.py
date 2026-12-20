@@ -17,6 +17,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from llm_eval.errors import SuiteError
+from llm_eval.pricing import Price
 
 _VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
 _ID_RE = r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
@@ -73,6 +74,9 @@ class AnthropicModelSpec(_Strict):
     # Off by default for models under test: a server-side fallback would silently swap
     # the model being evaluated. Set to "default" to opt in.
     fallbacks: Literal["default"] | None = None
+    pricing: Price | None = Field(
+        default=None, description="Override the built-in price table for this model"
+    )
 
 
 class MockModelSpec(_Strict):
@@ -88,6 +92,9 @@ class MockModelSpec(_Strict):
     text: str = ""
     responses: dict[str, str] = Field(default_factory=dict)
     latency_ms: float = Field(default=0.0, ge=0)
+    pricing: Price | None = Field(
+        default=None, description="Pretend price, so demos and tests can show costs"
+    )
 
 
 ModelSpec = Annotated[AnthropicModelSpec | MockModelSpec, Field(discriminator="provider")]
@@ -197,6 +204,9 @@ class Thresholds(_Strict):
         default=False,
         description="Only flag a drop when the paired bootstrap 95% CI excludes zero",
     )
+    max_cost_usd: float | None = Field(
+        default=None, ge=0, description="Fail when the run's estimated spend exceeds this (USD)"
+    )
 
 
 # --------------------------------------------------------------------------- suite
@@ -226,7 +236,14 @@ class Suite(_Strict):
 
     def config_hash(self) -> str:
         """Stable hash of the resolved suite: runs with the same hash are comparable."""
-        payload = json.dumps(self.model_dump(mode="json", by_alias=True), sort_keys=True)
+        data = self.model_dump(mode="json", by_alias=True)
+        # Prices and budgets do not change what the models produce, so they stay out of the
+        # hash: editing a price must not make otherwise identical runs incomparable.
+        for model in data["models"]:
+            model.pop("pricing", None)
+        if data["thresholds"].get("max_cost_usd") is None:
+            data["thresholds"].pop("max_cost_usd", None)
+        payload = json.dumps(data, sort_keys=True)
         return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
     def select(self, models: list[str] | None = None, prompts: list[str] | None = None) -> Suite:

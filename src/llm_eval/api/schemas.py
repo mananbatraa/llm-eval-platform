@@ -75,6 +75,9 @@ class StartRunIn(BaseModel):
     models: list[str] | None = None
     prompts: list[str] | None = None
     label: str | None = Field(default=None, max_length=200)
+    cache: Literal["off", "use", "refresh"] | None = Field(
+        default=None, description="Response cache mode (default: LLM_EVAL_CACHE_MODE)"
+    )
 
 
 class StartRunOut(BaseModel):

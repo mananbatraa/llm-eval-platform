@@ -13,7 +13,7 @@ from llm_eval.config import DEFAULT_JUDGE_MODEL
 from llm_eval.errors import NotFoundError
 from llm_eval.results import RunReport
 from llm_eval.runner import ResultCallback, Runner, new_run_id
-from llm_eval.storage import Repository
+from llm_eval.storage import CacheMode, Repository, SqlCompletionCache
 from llm_eval.suite import Suite
 
 
@@ -49,11 +49,20 @@ async def execute(
     judge_model: str | None = None,
     client_factory: Callable[[], anthropic.AsyncAnthropic] | None = None,
     on_result: ResultCallback | None = None,
+    cache_repo: Repository | None = None,
+    cache_mode: CacheMode = "off",
 ) -> RunReport:
-    """Run a suite and (optionally) persist it. A failure marks a started run as failed."""
+    """Run a suite and (optionally) persist it. A failure marks a started run as failed.
+
+    ``cache_repo`` holds the response cache (defaults to ``repo``); it is only consulted
+    when ``cache_mode`` is not ``off``.
+    """
     run_id = run_id or new_run_id()
+    cache_store = cache_repo or repo
     runner = Runner(
         suite,
+        cache=SqlCompletionCache(cache_store) if cache_store is not None else None,
+        cache_mode=cache_mode,
         client_factory=client_factory,
         judge_model=judge_model or DEFAULT_JUDGE_MODEL,
         concurrency=concurrency,

@@ -92,5 +92,10 @@ class LLMJudgeScorer:
             value=(raw - 1) / 4,
             passed=raw >= self.spec.pass_score,
             reason=reasoning,
-            details={"raw_score": raw, "judge_model": message.model},
+            details={
+                "raw_score": raw,
+                "judge_model": message.model,
+                "input_tokens": message.usage.input_tokens,
+                "output_tokens": message.usage.output_tokens,
+            },
         )

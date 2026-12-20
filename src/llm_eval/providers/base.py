@@ -27,3 +27,13 @@ class Provider(Protocol):
     """Anything that can complete a prompt. Implementations must be safe to call concurrently."""
 
     async def complete(self, request: CompletionRequest) -> Completion: ...
+
+
+class CacheableProvider(Provider, Protocol):
+    """A provider whose outputs may be replayed from the response cache.
+
+    ``cache_identity`` returns everything besides the prompt that shapes the output; the
+    mock provider is not cacheable (its output depends on the case, and it is free).
+    """
+
+    def cache_identity(self) -> dict[str, Any]: ...

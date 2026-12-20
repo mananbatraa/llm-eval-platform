@@ -80,6 +80,16 @@ class AnthropicProvider:
         self.spec = spec
         self.client = client
 
+    def cache_identity(self) -> dict[str, Any]:
+        """Everything about this provider that shapes an output (the label ``id`` doesn't)."""
+        return {
+            "provider": "anthropic",
+            "model": self.spec.model,
+            "max_tokens": self.spec.max_tokens,
+            "effort": self.spec.effort,
+            "fallbacks": self.spec.fallbacks,
+        }
+
     async def complete(self, request: CompletionRequest) -> Completion:
         kwargs = build_request(
             model=self.spec.model,
