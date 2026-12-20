@@ -160,7 +160,7 @@ td.reason { color: var(--text-secondary); max-width: 40rem; }
 .chart-area { position: relative; }
 .chart-area svg { width: 100%; height: auto; display: block; overflow: visible; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; }
-.chart .axis { fill: var(--text-secondary); font-size: 11px; }
+.chart .axis { fill: var(--text-secondary); font-size: 7.5px; }
 .chart .crosshair { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 3 3; }
 .chart .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: currentColor; stroke: var(--surface-1); stroke-width: 2; }

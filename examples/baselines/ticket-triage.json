@@ -1,0 +1,504 @@
+{
+  "id": "20261220-073948-824827",
+  "suite_name": "ticket-triage",
+  "suite_hash": "19a3bc096077421f",
+  "status": "completed",
+  "label": "committed-baseline",
+  "git_sha": "3c32185c249050209dc4895bcb3a289c593ef00f",
+  "git_branch": "main",
+  "created_at": "2026-12-20T07:39:48.875938Z",
+  "finished_at": "2026-12-20T07:39:48.883363Z",
+  "duration_s": 0.007,
+  "error": null,
+  "weights": {
+    "label": 1.0,
+    "one_label": 1.0,
+    "similarity": 0.5
+  },
+  "summary": {
+    "cells": {
+      "v1/baseline": {
+        "prompt_id": "v1",
+        "model_id": "baseline",
+        "n_cases": 12,
+        "n_errors": 0,
+        "pass_rate": 1.0,
+        "overall": 1.0,
+        "scorers": {
+          "label": {
+            "mean": 1.0,
+            "pass_rate": 1.0,
+            "n": 12,
+            "stdev": 0.0
+          },
+          "one_label": {
+            "mean": 1.0,
+            "pass_rate": 1.0,
+            "n": 12,
+            "stdev": 0.0
+          },
+          "similarity": {
+            "mean": 1.0,
+            "pass_rate": 1.0,
+            "n": 12,
+            "stdev": 0.0
+          }
+        },
+        "latency_p50_ms": 0.0,
+        "latency_p95_ms": 0.0,
+        "input_tokens": 224,
+        "output_tokens": 12
+      }
+    },
+    "overall": 1.0,
+    "pass_rate": 1.0,
+    "n_results": 12,
+    "n_errors": 0
+  },
+  "results": [
+    {
+      "case_id": "t01",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "I was charged twice for my subscription this month."
+      },
+      "expected": "billing",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: I was charged twice for my subscription this month.\n",
+      "output": "billing",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 20,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'billing'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t02",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "The app crashes every time I open the settings page."
+      },
+      "expected": "bug",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: The app crashes every time I open the settings page.\n",
+      "output": "bug",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 21,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'bug'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0000000000000002
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t03",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "Could you add a dark mode to the dashboard?"
+      },
+      "expected": "feature_request",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: Could you add a dark mode to the dashboard?\n",
+      "output": "feature_request",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 20,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'feature_request'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t04",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "How do I reset my password?"
+      },
+      "expected": "account",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: How do I reset my password?\n",
+      "output": "account",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 17,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'account'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t05",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "My invoice shows the wrong company address."
+      },
+      "expected": "billing",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: My invoice shows the wrong company address.\n",
+      "output": "billing",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 18,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'billing'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t06",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "Export to CSV produces an empty file."
+      },
+      "expected": "bug",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: Export to CSV produces an empty file.\n",
+      "output": "bug",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 18,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'bug'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0000000000000002
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t07",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "Please support SSO with Okta."
+      },
+      "expected": "feature_request",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: Please support SSO with Okta.\n",
+      "output": "feature_request",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 16,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'feature_request'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t08",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "I can't log in after changing my email address."
+      },
+      "expected": "account",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: I can't log in after changing my email address.\n",
+      "output": "account",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 20,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'account'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t09",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "Refund request for an accidental annual upgrade."
+      },
+      "expected": "billing",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: Refund request for an accidental annual upgrade.\n",
+      "output": "billing",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 18,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'billing'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t10",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "Notifications arrive hours late on Android."
+      },
+      "expected": "bug",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: Notifications arrive hours late on Android.\n",
+      "output": "bug",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 17,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'bug'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0000000000000002
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t11",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "It would be great to schedule reports weekly."
+      },
+      "expected": "feature_request",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: It would be great to schedule reports weekly.\n",
+      "output": "feature_request",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 19,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'feature_request'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "t12",
+      "prompt_id": "v1",
+      "model_id": "baseline",
+      "vars": {
+        "ticket": "How can I delete my account and all data?"
+      },
+      "expected": "account",
+      "rendered_prompt": "Classify this ticket as one of: billing, bug, feature_request, account.\nTicket: How can I delete my account and all data?\n",
+      "output": "account",
+      "error": null,
+      "latency_ms": 0.0,
+      "input_tokens": 20,
+      "output_tokens": 1,
+      "scores": {
+        "label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matches expected",
+          "details": {}
+        },
+        "one_label": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "matched 'account'",
+          "details": {}
+        },
+        "similarity": {
+          "value": 1.0,
+          "passed": true,
+          "reason": "cosine 1.000 >= 0.9",
+          "details": {
+            "similarity": 1.0
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+name: llm-eval regression gate
+description: Run an llm-eval suite and fail the job when scores regress against a baseline.
+author: Manan Batra
+branding:
+  icon: bar-chart-2
+  color: blue
+
+inputs:
+  suite:
+    description: Path to the suite YAML file.
+    required: true
+  models:
+    description: Space-separated model ids to run (default all).
+    default: ""
+  baseline:
+    description: "'auto' (latest stored run in database-url), 'none', a run id, or a committed .json run export."
+    default: auto
+  max-drop:
+    description: Allowed drop of any scorer mean (0..1). Empty uses the suite's thresholds.max_drop.
+    default: ""
+  fail-on-regression:
+    description: Fail the step when the gate fails.
+    default: "true"
+  database-url:
+    description: Where runs are stored (e.g. a shared Postgres so baselines persist across CI runs). Defaults to a throwaway SQLite file.
+    default: ""
+  label:
+    description: Label stored with the run.
+    default: ""
+  python-version:
+    description: Python version used to run llm-eval.
+    default: "3.13"
+
+outputs:
+  passed:
+    description: "'true' when the gate passed."
+    value: ${{ steps.run.outputs.passed }}
+  run-file:
+    description: Path of the JSON export of this run.
+    value: ${{ steps.run.outputs.run-file }}
+  report:
+    description: Path of the Markdown report (also appended to the job summary).
+    value: ${{ steps.run.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install llm-eval
+      shell: bash
+      run: uv tool install --quiet "${{ github.action_path }}[postgres]"
+    - id: run
+      name: Run suite and compare with baseline
+      shell: bash
+      env:
+        LLM_EVAL_DATABASE_URL: ${{ inputs.database-url || format('sqlite:///{0}/llm-eval.db', runner.temp) }}
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_MODELS: ${{ inputs.models }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_MAX_DROP: ${{ inputs.max-drop }}
+        INPUT_FAIL: ${{ inputs.fail-on-regression }}
+        INPUT_LABEL: ${{ inputs.label }}
+      run: |
+        set +e
+        out_dir="${RUNNER_TEMP}/llm-eval"
+        mkdir -p "$out_dir"
+        args=(run "$INPUT_SUITE" --baseline "$INPUT_BASELINE" --fail-on-regression
+              --output "$out_dir/run.json" --markdown "$out_dir/report.md")
+        for m in $INPUT_MODELS; do args+=(--model "$m"); done
+        [ -n "$INPUT_MAX_DROP" ] && args+=(--max-drop "$INPUT_MAX_DROP")
+        [ -n "$INPUT_LABEL" ] && args+=(--label "$INPUT_LABEL")
+        llm-eval "${args[@]}"
+        code=$?
+        echo "run-file=$out_dir/run.json" >> "$GITHUB_OUTPUT"
+        echo "report=$out_dir/report.md" >> "$GITHUB_OUTPUT"
+        if [ "$code" -eq 0 ]; then
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+        elif [ "$code" -eq 1 ]; then
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+          echo "::error title=llm-eval::scores regressed for $INPUT_SUITE (see the job summary)"
+          [ "$INPUT_FAIL" = "true" ] && exit 1
+        else
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+          exit "$code"
+        fi
+        exit 0

@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: llmeval
+      POSTGRES_PASSWORD: llmeval
+      POSTGRES_DB: llmeval
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U llmeval"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    image: llm-eval:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LLM_EVAL_DATABASE_URL: postgresql+psycopg://llmeval:llmeval@postgres:5432/llmeval
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "8000:8000"
+
+  # One-shot: store offline example runs so the dashboard has data.
+  # docker compose run --rm seed
+  seed:
+    image: llm-eval:local
+    profiles: [tools]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LLM_EVAL_DATABASE_URL: postgresql+psycopg://llmeval:llmeval@postgres:5432/llmeval
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        llm-eval run examples/suites/ticket-triage.yaml -m baseline --label seed-baseline &&
+        llm-eval run examples/suites/ticket-triage.yaml -m candidate --label seed-candidate &&
+        llm-eval run examples/suites/invoice-extraction.yaml --label seed
+
+volumes:
+  pgdata:

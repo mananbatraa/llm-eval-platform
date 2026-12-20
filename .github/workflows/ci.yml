@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python (lint, types, tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: llmeval
+          POSTGRES_PASSWORD: llmeval
+          POSTGRES_DB: llmeval
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U llmeval" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      LLM_EVAL_TEST_POSTGRES_URL: postgresql+psycopg://llmeval:llmeval@localhost:5432/llmeval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+      - run: uv run mypy
+      - run: uv run pytest -q -rs
+
+  web:
+    name: Dashboard (lint, types, vitest, Playwright)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: uv sync --frozen
+        working-directory: .
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env:
+          CI: "true"
+
+  eval-gate:
+    name: Eval gate (this repo's own action)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Baseline model holds against the committed baseline
+        id: good
+        uses: ./
+        with:
+          suite: examples/suites/ticket-triage.yaml
+          models: baseline
+          baseline: examples/baselines/ticket-triage.json
+      - name: Regressed candidate must trip the gate
+        id: bad
+        uses: ./
+        continue-on-error: true
+        with:
+          suite: examples/suites/ticket-triage.yaml
+          models: candidate
+          baseline: examples/baselines/ticket-triage.json
+      - name: Check gate outcomes
+        run: |
+          test "${{ steps.good.outputs.passed }}" = "true"
+          test "${{ steps.bad.outputs.passed }}" = "false"
+          test "${{ steps.bad.outcome }}" = "failure"
+          grep -q "regression detected" "${{ steps.bad.outputs.report }}"
+
+  docker:
+    name: Docker compose smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: docker compose up -d --wait
+      - name: Seed a run and read it back through the API
+        run: |
+          docker compose run --rm seed
+          curl -fsS localhost:8000/api/health
+          curl -fsS localhost:8000/api/suites | tee /dev/stderr | grep -q ticket-triage
+          curl -fsS localhost:8000/ | grep -q '<div id="root">'
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down -v

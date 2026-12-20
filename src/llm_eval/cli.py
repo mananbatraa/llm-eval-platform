@@ -262,7 +262,7 @@ def runs(
     repo = _repo(db, get_settings())
     table = Table()
     for col in ("id", "suite", "status", "overall", "pass", "branch", "sha", "label"):
-        table.add_column(col)
+        table.add_column(col, no_wrap=col in {"id", "suite", "sha"})
     for r in repo.list_runs(suite, limit=limit):
         table.add_row(
             r.id,
