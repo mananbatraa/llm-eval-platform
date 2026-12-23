@@ -60,15 +60,29 @@ Handoff notes between build sessions (Dec 20 2026: three runs, 12:50 PM / 5:50 P
   include the repeat), compare page flaky tag + sample pass rates.
 - README: "Repeated sampling" section, design decision, updated diagram and module table.
 
+## Done (improvement run, Dec 23)
+
+- **Judge calibration** (`calibration.py`): human labels keyed by answer content (`human_labels`
+  table, atomic upsert), Cohen's kappa with a bootstrap CI clustered by answer, false pass / false
+  fail rates, pass-mark sweep with a suggestion, disagreement list. Failed gradings are left out.
+- **CLI**: `calibrate RUN [--labels f.jsonl] [--min-kappa] [--min-labels]`, `labels export|import`.
+- **API**: `GET /api/runs/{id}/calibration`, `GET .../review?scorer=` (blind queue),
+  `PUT` / `DELETE .../labels`.
+- **Dashboard**: `/runs/:id/review` with keyboard labelling, undo, and the agreement panel.
+- Offline example `examples/suites/support-answers.yaml` + sample labels; the `eval-gate` CI job
+  checks that one scorer passes the kappa gate and the weaker one fails it.
+
 ## Test status
 
-- pytest: **177 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (175 passed + 2 Postgres skips
+- pytest: **206 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (203 passed + 3 Postgres skips
   without it). ruff + `mypy --strict` clean.
-- web: **29 vitest** tests pass, eslint + tsc clean, **5 Playwright e2e** pass.
+- web: **33 vitest** tests pass, eslint + tsc clean, **6 Playwright e2e** pass.
 - Docker image is built only in CI (the sandbox proxy blocks in-Dockerfile downloads).
 
 ## Next steps
 
+- Store the judge's rubric with the run and show it on the review page.
+- Two reviewers per answer: keep both labels and report agreement between people as the ceiling.
 - Trend chart: plot pass^k next to the mean for suites that use repeats.
 - Adaptive sampling: add repeats only to cases whose samples disagree (cheaper than N for all).
 - Alembic migrations instead of `create_all`; SQL-side filtering/pagination for results.

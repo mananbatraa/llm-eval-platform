@@ -35,6 +35,9 @@ puts the outputs of two runs side by side.
   consistency.
 - **Regression detection**: per-scorer mean deltas with a **paired bootstrap 95% CI**, per-case
   pass→fail flips, optional significance requirement, and absolute score floors.
+- **Judge calibration**: label answers by hand without seeing the scorer's verdict, then get
+  Cohen's kappa with a 95% CI, the errors in each direction and the pass mark that fits people
+  best. `llm-eval calibrate --min-kappa` fails CI when a scorer cannot be trusted.
 - **CLI + GitHub Action**: `llm-eval run --fail-on-regression` exits 1 on a regression and writes a
   Markdown report to the job summary. The baseline can be the last stored run or a committed JSON
   export.
@@ -58,6 +61,8 @@ flowchart LR
       R --> S[scorers]
       S -->|llm_judge| C
       R --> DB[(SQLite / Postgres)]
+      H[human labels] --> CAL[calibration<br/>kappa · pass marks]
+      DB --> CAL
       DB --> G[regression gate<br/>hierarchical bootstrap · floors · flakiness]
     end
     Y --> L
@@ -68,6 +73,7 @@ flowchart LR
     API --> G
     API -->|background runs| R
     UI[React dashboard] --> API
+    UI -->|blind review| H
 ```
 
 | Path | What it does |
@@ -80,6 +86,7 @@ flowchart LR
 | `src/llm_eval/storage/cache.py` | Response cache (cache keys, SQL-backed store, stats) |
 | `src/llm_eval/results.py` | Result models and aggregation (per cell, per scorer, latency percentiles, pass^k, flaky cases) |
 | `src/llm_eval/regression.py` | Run comparison, paired and hierarchical bootstrap CIs, gate decision |
+| `src/llm_eval/calibration.py` | Human labels, Cohen's kappa with a clustered bootstrap CI, pass-mark sweep |
 | `src/llm_eval/storage/` | SQLAlchemy models and repository |
 | `src/llm_eval/cli.py`, `api/` | Typer CLI and FastAPI app (also serves the built dashboard) |
 | `web/` | Vite + React + TypeScript dashboard |
@@ -201,6 +208,43 @@ overall 97.5%, pass rate 97.5%, 0.0s, 5 repeats per case, 3 flaky, est. cost $0.
 keep their hash and their baselines. The `mock` provider's `noise_rate` (seeded, reproducible)
 simulates an inconsistent model for demos and tests.
 
+## Can you trust the judge?
+
+Every gate above rests on the scorers being right, and an LLM judge is itself a model that can be
+wrong. Calibration measures that against people:
+
+![Label answers and compare the scorer with people](docs/calibration.png)
+
+1. Open a run and choose **Check scorers against people**. Answers come one at a time; mark each
+   one with <kbd>P</kbd> or <kbd>F</kbd> (<kbd>S</kbd> skips, <kbd>U</kbd> undoes).
+2. Read the agreement. **Cohen's kappa** is agreement beyond chance: a judge that passes
+   everything agrees with people 90% of the time on a suite where 90% of answers are good, and
+   scores a kappa of 0.
+3. Change the rubric, the judge model or `pass_score` and run again with `--cache use`. The outputs
+   are replayed, so the labels you already have grade the new judge.
+
+The same numbers are available without a browser, from the database or from two committed files:
+
+```console
+$ llm-eval run examples/suites/support-answers.yaml --baseline none -o run.json
+$ llm-eval calibrate run.json --labels examples/labels/support-answers.jsonl --min-kappa 0.6
+key_fact (scorer): 24 of 24 answers labelled
+kappa 0.73 (95% CI 0.40 to 1.00), substantial, agreement 87.5%
+...
+similarity (scorer): 24 of 24 answers labelled
+kappa 0.50 (95% CI 0.15 to 0.83), moderate, agreement 75.0%
+...
+✗ similarity: kappa 0.50 is below 0.60
+$ echo $?
+1
+```
+
+This example runs offline on canned answers with sample labels, so it shows the workflow and says
+nothing about a real model. The wide intervals are the point: 24 labels are enough to
+catch a bad scorer, not enough to certify a good one. `--min-labels` (default 20) keeps the gate
+from passing on a handful. Move labels between databases, or into git, with
+`llm-eval labels export <suite> -o labels.jsonl` and `llm-eval labels import labels.jsonl`.
+
 ## Costs and the response cache
 
 Each result stores `cost_usd` (its model call) and `judge_cost_usd` (the `llm_judge` calls that
@@ -269,6 +313,17 @@ finishes.
   propagates the within-case variance into the CI, which is what a second run of the same model
   would show. The per-case averages remain the paired differences, so a baseline with a
   different number of repeats still compares case for case.
+- **Labels belong to answers, not runs.** A label is keyed by a hash of what a grader sees (case,
+  prompt, expected value, output). It survives deleting the run, covers repeated samples that gave
+  the same answer, and carries over to a later run with a different judge.
+- **Labelling is blind and in random order.** The review API leaves the scorer's verdict out, since
+  seeing it pulls reviewers towards agreeing. The queue is in hash order, so whatever part of it
+  gets labelled is a random sample of the run.
+- **The kappa interval resamples answers.** Several gradings of one answer share a single human
+  label, so the bootstrap draws them together. Grading the same 20 answers ten times does not
+  shrink the interval.
+- **The suggested pass mark is a hint.** It is picked on the same labels it is scored on, so its
+  kappa is optimistic. Confirm it on newly labelled answers before relying on it.
 - **Floors are separate from deltas.** `min_score` gates on the head run alone, so a project's
   very first run, or a run with no comparable baseline, is still checked.
 - **Errors count as failures.** A timed-out, refused or failed model call scores 0 on every
@@ -331,7 +386,7 @@ npm run build && npx playwright test   # e2e against the real API, seeded with o
 ```
 
 CI (`.github/workflows/ci.yml`) runs the Python checks against Postgres, the dashboard checks with
-Playwright, the eval-gate demo and a Docker Compose smoke test.
+Playwright, the eval-gate and calibration demos and a Docker Compose smoke test.
 
 ## License
 
