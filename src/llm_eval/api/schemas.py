@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -85,3 +85,29 @@ class StartRunIn(BaseModel):
 class StartRunOut(BaseModel):
     run_id: str
     status: Literal["running"]
+
+
+class ReviewItemOut(BaseModel):
+    """An answer to label. Deliberately without the scorer's verdict, so that reviewers
+    judge the answer instead of agreeing with the judge."""
+
+    key: str
+    case_id: str
+    rendered_prompt: str
+    expected: Any
+    output: str | None
+    n_results: int = Field(description="Results in the run that share this answer")
+
+
+class ReviewOut(BaseModel):
+    scorer: str
+    total: int = Field(description="Distinct answers the scorer graded")
+    labelled: int
+    items: list[ReviewItemOut] = Field(description="Unlabelled answers, in random order")
+
+
+class LabelIn(BaseModel):
+    scorer: str = Field(min_length=1, max_length=200)
+    key: str = Field(pattern=r"^[0-9a-f]{64}$")
+    passed: bool
+    note: str = Field(default="", max_length=2000)

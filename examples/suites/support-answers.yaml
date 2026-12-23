@@ -1,0 +1,70 @@
+# Can an automatic scorer be trusted? Free-text support answers graded by two scorers and by
+# hand. Runs offline: the answers are canned, including paraphrases and confident mistakes.
+# The hand-written verdicts are in ../labels/support-answers.jsonl; compare them with
+#   llm-eval calibrate <run> --labels examples/labels/support-answers.jsonl
+name: support-answers
+description: Policy questions with canned answers, to calibrate scorers against human labels.
+dataset:
+  cases:
+    - {id: returns, vars: {q: "How long do I have to return an item?"}, expected: "30 days"}
+    - {id: refund-time, vars: {q: "When will my refund arrive?"}, expected: "5 business days"}
+    - {id: free-shipping, vars: {q: "What order size ships free?"}, expected: "$50"}
+    - {id: warranty, vars: {q: "How long is the warranty?"}, expected: "2 years"}
+    - {id: support-hours, vars: {q: "When does support open?"}, expected: "9 am"}
+    - {id: trial, vars: {q: "How long is the free trial?"}, expected: "14 days"}
+    - {id: seats, vars: {q: "How many seats are in the Team plan?"}, expected: "10 seats"}
+    - {id: storage, vars: {q: "How much storage does Pro include?"}, expected: "100 GB"}
+    - {id: cancel, vars: {q: "Can I cancel at any time?"}, expected: "any time"}
+    - {id: invoice, vars: {q: "Where do I find invoices?"}, expected: "Billing page"}
+    - {id: password, vars: {q: "How long is a reset link valid?"}, expected: "1 hour"}
+    - {id: export, vars: {q: "Which format are exports in?"}, expected: "CSV"}
+    - {id: gift-card, vars: {q: "Do gift cards expire?"}, expected: "never expire"}
+    - {id: late-fee, vars: {q: "What is the late fee?"}, expected: "no late fee"}
+    - {id: uptime, vars: {q: "What uptime do you guarantee?"}, expected: "99.9%"}
+    - {id: api-limit, vars: {q: "What is the API rate limit?"}, expected: "100 requests per minute"}
+    - {id: region, vars: {q: "Where is EU data stored?"}, expected: "Frankfurt"}
+    - {id: backup, vars: {q: "How often are backups taken?"}, expected: "every 6 hours"}
+    - {id: sso, vars: {q: "Which plan includes SSO?"}, expected: "Enterprise"}
+    - {id: phone, vars: {q: "Can I call support?"}, expected: "chat and email only"}
+    - {id: student, vars: {q: "Is there a student discount?"}, expected: "50% off"}
+    - {id: swap, vars: {q: "Can I exchange a size?"}, expected: "free exchange"}
+    - {id: retention, vars: {q: "How long do you keep deleted data?"}, expected: "90 days"}
+    - {id: webhook, vars: {q: "How often are webhooks retried?"}, expected: "8 times"}
+prompts:
+  - id: v1
+    template: "Answer the customer in one sentence: {{q}}"
+models:
+  - id: assistant
+    provider: mock
+    responses:
+      returns: "You can return it within 30 days."
+      refund-time: "Refunds arrive in 5 business days."
+      free-shipping: "Orders over $50 ship free."
+      warranty: "It is covered for 24 months from delivery."
+      support-hours: "Support opens at 9 am."
+      trial: "The trial lasts 30 days."
+      seats: "The Team plan has 10 seats."
+      storage: "Pro includes 10 GB."
+      cancel: "You cannot cancel at any time, only when the yearly term ends."
+      invoice: "Open the Billing page and choose Invoices."
+      password: "The link works for 60 minutes."
+      export: "Exports are CSV files."
+      gift-card: "Gift cards never expire."
+      late-fee: "The late fee is 5% per month."
+      uptime: "We guarantee 99.9% uptime."
+      api-limit: "The limit is 1000 requests per minute."
+      region: "EU data stays in our Frankfurt data centre."
+      backup: "Backups run every 6 hours."
+      sso: "SSO is part of the Team plan."
+      phone: "Yes, call us at any hour."
+      student: "Students get 50% off."
+      swap: "Yes, a different size is a free exchange."
+      retention: "Deleted data is kept for 90 days."
+      webhook: "Webhooks are not retried."
+scorers:
+  - type: contains
+    name: key_fact
+    use_expected: true
+  - type: embedding_similarity
+    name: similarity
+    threshold: 0.45

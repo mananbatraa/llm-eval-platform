@@ -95,6 +95,17 @@ jobs:
           test "${{ steps.bad.outputs.passed }}" = "false"
           test "${{ steps.bad.outcome }}" = "failure"
           grep -q "regression detected" "${{ steps.bad.outputs.report }}"
+      - name: Scorers must agree with the committed human labels
+        run: |
+          uv run --frozen llm-eval run examples/suites/support-answers.yaml --no-store --baseline none -o run.json
+          check() {
+            uv run --frozen llm-eval calibrate run.json --labels examples/labels/support-answers.jsonl \
+              --min-kappa 0.6 --scorer "$1"
+          }
+          check key_fact
+          # the word-overlap scorer is not good enough, and the gate has to say so
+          code=0; check similarity || code=$?
+          test "$code" -eq 1
 
   docker:
     name: Docker compose smoke test

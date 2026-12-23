@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, delete, event, func, inspect, select, text
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session, sessionmaker
 
+from llm_eval.calibration import HumanLabel
 from llm_eval.errors import NotFoundError
 from llm_eval.results import CaseResult, RunReport, RunSummary, Score
-from llm_eval.storage.models import Base, ResultRow, RunRow
+from llm_eval.storage.models import Base, HumanLabelRow, ResultRow, RunRow
 
 
 def make_engine(url: str) -> Engine:
@@ -171,6 +173,61 @@ class Repository:
             if row is None:
                 raise NotFoundError(f"run {run_id!r} not found")
             s.delete(row)
+
+    # ------------------------------------------------------------------ human labels
+
+    def save_labels(self, labels: Iterable[HumanLabel]) -> int:
+        """Insert labels, replacing earlier verdicts on the same answers. All or nothing."""
+        now = datetime.now(UTC)
+        rows = [
+            {
+                "suite_name": x.suite,
+                "scorer": x.scorer,
+                "key": x.key,
+                "case_id": x.case_id,
+                "passed": x.passed,
+                "note": x.note,
+                "updated_at": now,
+            }
+            for x in labels
+        ]
+        if not rows:
+            return 0
+        # One atomic upsert per row, so two reviewers saving the same answer cannot collide.
+        insert = postgresql.insert if self.engine.dialect.name == "postgresql" else sqlite.insert
+        stmt = insert(HumanLabelRow)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["suite_name", "scorer", "key"],
+            set_={c: stmt.excluded[c] for c in ("case_id", "passed", "note", "updated_at")},
+        )
+        with self.session() as s:
+            s.execute(stmt, rows)
+        return len(rows)
+
+    def delete_label(self, suite_name: str, scorer: str, key: str) -> None:
+        with self.session() as s:
+            row = s.get(HumanLabelRow, (suite_name, scorer, key))
+            if row is None:
+                raise NotFoundError("that answer has no label")
+            s.delete(row)
+
+    def labels(self, suite_name: str, scorer: str | None = None) -> list[HumanLabel]:
+        stmt = select(HumanLabelRow).where(HumanLabelRow.suite_name == suite_name)
+        if scorer is not None:
+            stmt = stmt.where(HumanLabelRow.scorer == scorer)
+        stmt = stmt.order_by(HumanLabelRow.scorer, HumanLabelRow.case_id, HumanLabelRow.key)
+        with self.session() as s:
+            return [
+                HumanLabel(
+                    suite=r.suite_name,
+                    scorer=r.scorer,
+                    case_id=r.case_id,
+                    key=r.key,
+                    passed=r.passed,
+                    note=r.note,
+                )
+                for r in s.scalars(stmt)
+            ]
 
     # ------------------------------------------------------------------ reads
 

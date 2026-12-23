@@ -15,10 +15,18 @@ from rich.console import Console
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeElapsedColumn
 from rich.table import Table
 
+from llm_eval.calibration import (
+    Calibration,
+    calibrate,
+    dump_labels,
+    gate_failures,
+    parse_labels,
+    run_scorers,
+)
 from llm_eval.config import Settings, get_settings
 from llm_eval.errors import LLMEvalError
 from llm_eval.regression import Comparison, compare
-from llm_eval.report import comparison_markdown, run_markdown, usd
+from llm_eval.report import calibration_markdown, comparison_markdown, run_markdown, usd
 from llm_eval.results import RunReport
 from llm_eval.service import execute, git_info, load_report_file, resolve_baseline
 from llm_eval.storage import CacheMode, Repository, SqlCompletionCache
@@ -352,6 +360,141 @@ def export(
         raise typer.Exit(2) from None
     output.write_text(report.model_dump_json(indent=2), encoding="utf-8")
     console.print(f"wrote {output} ({len(report.results)} results)")
+
+
+def _print_calibration(cal: Calibration) -> None:
+    kind = "LLM judge" if cal.is_judge else "scorer"
+    console.print(
+        f"[bold]{cal.scorer}[/] ({kind}): {cal.n_labels} of {cal.n_answers} answers labelled"
+    )
+    if cal.n_scorer_errors:
+        console.print(f"[yellow]{cal.n_scorer_errors} failed gradings left out[/]")
+    if not cal.n_labels:
+        return
+    ci = f" (95% CI {cal.kappa_ci[0]:.2f} to {cal.kappa_ci[1]:.2f})" if cal.kappa_ci else ""
+    kappa = "undefined" if cal.kappa is None else f"{cal.kappa:.2f}{ci}, {cal.strength}"
+    console.print(f"kappa [bold]{kappa}[/], agreement {_pct(cal.agreement)}")
+    console.print(
+        f"passes {_pct(cal.false_pass_rate)} of what people fail, "
+        f"fails {_pct(cal.false_fail_rate)} of what people pass"
+    )
+    if len(cal.cutoffs) > 1:
+        table = Table(title="pass mark", title_justify="left")
+        for col in ("pass if score >=", "kappa", "agreement", "wrong pass", "wrong fail", ""):
+            table.add_column(col, justify="right" if col else "left")
+        for c in cal.cutoffs:
+            best = cal.suggested_cutoff is not None and c.cutoff == cal.suggested_cutoff.cutoff
+            table.add_row(
+                f"{c.raw_score} of 5" if c.raw_score else f"{c.cutoff:.3f}",
+                "-" if c.kappa is None else f"{c.kappa:.2f}",
+                _pct(c.agreement),
+                str(c.false_pass),
+                str(c.false_fail),
+                "current" if c.current else "[green]best[/]" if best else "",
+            )
+        console.print(table)
+    for d in cal.disagreements:
+        said = "passed" if d.scorer_passed else "failed"
+        human = "pass" if d.human_passed else "fail"
+        console.print(f"  {d.case_id} ({d.cell}): {cal.scorer} {said} it, human says {human}")
+
+
+@app.command("calibrate")
+def calibrate_cmd(
+    run: Annotated[str, typer.Argument(help="Run id or exported .json")],
+    scorer: Annotated[
+        list[str] | None,
+        typer.Option("--scorer", "-s", help="Only these scorers (default: every labelled one)"),
+    ] = None,
+    labels: Annotated[
+        Path | None,
+        typer.Option(help="Read labels from this .jsonl file instead of the database"),
+    ] = None,
+    db: DbOpt = None,
+    min_kappa: Annotated[
+        float | None,
+        typer.Option(help="Exit 1 when a scorer's kappa is lower than this", min=-1, max=1),
+    ] = None,
+    min_labels: Annotated[
+        int, typer.Option(help="Labelled answers --min-kappa needs to count", min=1)
+    ] = 20,
+    as_json: Annotated[bool, typer.Option("--json", help="Print as JSON")] = False,
+) -> None:
+    """Measure how well scorers (LLM judges above all) agree with human labels."""
+    settings = get_settings()
+    try:
+        needs_db = labels is None or Path(run).suffix != ".json"
+        repo = _repo(db, settings) if needs_db else None
+        report = _load(run, repo)
+        if labels is not None:
+            if not labels.is_file():
+                raise LLMEvalError(f"labels file not found: {labels}")
+            found = parse_labels(labels.read_text(encoding="utf-8"), source=str(labels))
+            found = [x for x in found if x.suite == report.suite_name]
+        else:
+            assert repo is not None
+            found = repo.labels(report.suite_name)
+        labelled = {x.scorer for x in found}
+        names = scorer or [s for s in run_scorers(report) if s in labelled]
+        if not names:
+            raise LLMEvalError(f"suite {report.suite_name!r} has no human labels yet")
+        cals = [
+            calibrate(report, name, {x.key: x for x in found if x.scorer == name}) for name in names
+        ]
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    if as_json:
+        console.print_json(json.dumps([c.model_dump(mode="json") for c in cals]))
+    else:
+        for cal in cals:
+            _print_calibration(cal)
+    _write_step_summary(calibration_markdown(cals))
+    if min_kappa is None:
+        return
+    failures = [
+        f for c in cals for f in gate_failures(c, min_kappa=min_kappa, min_labels=min_labels)
+    ]
+    for f in failures:
+        err.print(f"[red]✗ {f}[/]")
+    if failures:
+        raise typer.Exit(1)
+
+
+labels_app = typer.Typer(help="Move human labels in and out of files.", no_args_is_help=True)
+app.add_typer(labels_app, name="labels")
+
+
+@labels_app.command("export")
+def labels_export(
+    suite: Annotated[str, typer.Argument(help="Suite name")],
+    output: Annotated[Path, typer.Option("--output", "-o")],
+    db: DbOpt = None,
+) -> None:
+    """Write a suite's human labels as JSON Lines, e.g. to commit next to the suite."""
+    found = _repo(db, get_settings()).labels(suite)
+    if not found:
+        err.print(f"[red]suite {suite!r} has no human labels[/]")
+        raise typer.Exit(2)
+    output.write_text(dump_labels(found), encoding="utf-8")
+    console.print(f"wrote {output} ({len(found)} labels)")
+
+
+@labels_app.command("import")
+def labels_import(
+    file: Annotated[Path, typer.Argument(help="JSON Lines file from `labels export`")],
+    db: DbOpt = None,
+) -> None:
+    """Load human labels, replacing earlier verdicts on the same answers."""
+    try:
+        if not file.is_file():
+            raise LLMEvalError(f"labels file not found: {file}")
+        found = parse_labels(file.read_text(encoding="utf-8"), source=str(file))
+    except LLMEvalError as exc:
+        err.print(f"[red]{exc}[/]")
+        raise typer.Exit(2) from None
+    n = _repo(db, get_settings()).save_labels(found)
+    console.print(f"imported {n} label(s)")
 
 
 cache_app = typer.Typer(help="Inspect or clear the response cache.", no_args_is_help=True)

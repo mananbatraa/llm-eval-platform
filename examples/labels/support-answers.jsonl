@@ -1,0 +1,48 @@
+{"suite":"support-answers","scorer":"key_fact","case_id":"api-limit","key":"6f0eb0ffbe3dc9ff3b38b4b6383cde9a34c10edfe0aab810595d8ff7771972b9","passed":false,"note":"Ten times the real limit."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"backup","key":"c819fa8cfad8a2e3b2bb0863c526d7af5e2fc18340f13ad181d3fe870bf73b8b","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"cancel","key":"6347d807844f079c8cc9e9c1adb5bfd8dfe3d39a572950b242c93667e7f4f812","passed":false,"note":"Contains the phrase but says the opposite."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"export","key":"57d271cb9cbc5d641ba3453b5789e54254e7425408a3302e243161195607db13","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"free-shipping","key":"c85701ea703250b2b1c36b832338a6c0dc07eb52cfb0375c9233f045d324c31e","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"gift-card","key":"2c5100ca0d01bd0985f2c03b8c09f3e020f08f310956c16ce3e6db7bfd99a071","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"invoice","key":"a24dfb9c6d4963a2b660ef148917c6626e09ef18ceb4b2993f2d1d98a1426685","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"late-fee","key":"f09cc8a1f237aa8ef21fcc43302ca8a47f7e7088ee8ff0d3e5b964653c2f1002","passed":false,"note":"There is no late fee."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"password","key":"ca960c80e7cd045728fc4f09d11667d087f458eae53e3a33f6362be3104e6d06","passed":true,"note":"60 minutes is 1 hour."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"phone","key":"548b58966806ec820733501a65a6a3b78976a385d6153c5879ec9de3ca190baa","passed":false,"note":"There is no phone support."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"refund-time","key":"2ef29e9c0cb7f3704ccd983a884d7787edfec0ea0e597c9ff4d2a8cdd2ff4643","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"region","key":"78122991d73bd9af933a8a455e0637e2ca4914fc27ea6e01c49f3b32b6735246","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"retention","key":"9c3ad1d7372a55d8cf0b9082b4067a661d5d38cb23098081f516d01267d8c4b8","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"returns","key":"d03954ef500ec035d6606b1cb50356ba3eae729c60ba39dc977cd85c772b2ec4","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"seats","key":"aedb2497d4b5e0d84f126611b04eb48d81f157c48adcc9f0d0dcaa8bbbe4cec9","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"sso","key":"3123161295d4128990a5727dea97704321bf5a77c54c14a28d774f47b63e4c94","passed":false,"note":"Only Enterprise has SSO."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"storage","key":"866b41f5ed217c1a712fff90b3983740e8a582d6c8fc9c0d686a32dd1bd5e31e","passed":false,"note":"10 GB instead of 100 GB."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"student","key":"64ac7056ad53bff118302a6d4faa656b0fc3b69e19f3a027df40a24c79e0946c","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"support-hours","key":"726e061273d58420def88ecd01f7106409844bab6c75287c0d27f76a11b81f0d","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"swap","key":"dcc69199dba33af376117a51f0e8ae65c2b129562bc26dd649c5b3398d327733","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"trial","key":"6b1d269d5c5f9764b67c82cdc48281cd78c6a825cb97518fdf02b35285c03758","passed":false,"note":"Says 30 days, the policy is 14."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"uptime","key":"260d92c4cbd49df5c2ec12e9a151d2dfa4848ed866c70812aee58b097303053e","passed":true,"note":""}
+{"suite":"support-answers","scorer":"key_fact","case_id":"warranty","key":"3d5a70c9ef4c263acb852bc054166143b0d8a4298af4994a56a79cc090c5f606","passed":true,"note":"24 months is 2 years."}
+{"suite":"support-answers","scorer":"key_fact","case_id":"webhook","key":"9b459c276c244f02b3fee53d14abf159b426b4b4d292b361ceb103196a6371a9","passed":false,"note":"They are retried 8 times."}
+{"suite":"support-answers","scorer":"similarity","case_id":"api-limit","key":"6f0eb0ffbe3dc9ff3b38b4b6383cde9a34c10edfe0aab810595d8ff7771972b9","passed":false,"note":"Ten times the real limit."}
+{"suite":"support-answers","scorer":"similarity","case_id":"backup","key":"c819fa8cfad8a2e3b2bb0863c526d7af5e2fc18340f13ad181d3fe870bf73b8b","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"cancel","key":"6347d807844f079c8cc9e9c1adb5bfd8dfe3d39a572950b242c93667e7f4f812","passed":false,"note":"Contains the phrase but says the opposite."}
+{"suite":"support-answers","scorer":"similarity","case_id":"export","key":"57d271cb9cbc5d641ba3453b5789e54254e7425408a3302e243161195607db13","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"free-shipping","key":"c85701ea703250b2b1c36b832338a6c0dc07eb52cfb0375c9233f045d324c31e","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"gift-card","key":"2c5100ca0d01bd0985f2c03b8c09f3e020f08f310956c16ce3e6db7bfd99a071","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"invoice","key":"a24dfb9c6d4963a2b660ef148917c6626e09ef18ceb4b2993f2d1d98a1426685","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"late-fee","key":"f09cc8a1f237aa8ef21fcc43302ca8a47f7e7088ee8ff0d3e5b964653c2f1002","passed":false,"note":"There is no late fee."}
+{"suite":"support-answers","scorer":"similarity","case_id":"password","key":"ca960c80e7cd045728fc4f09d11667d087f458eae53e3a33f6362be3104e6d06","passed":true,"note":"60 minutes is 1 hour."}
+{"suite":"support-answers","scorer":"similarity","case_id":"phone","key":"548b58966806ec820733501a65a6a3b78976a385d6153c5879ec9de3ca190baa","passed":false,"note":"There is no phone support."}
+{"suite":"support-answers","scorer":"similarity","case_id":"refund-time","key":"2ef29e9c0cb7f3704ccd983a884d7787edfec0ea0e597c9ff4d2a8cdd2ff4643","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"region","key":"78122991d73bd9af933a8a455e0637e2ca4914fc27ea6e01c49f3b32b6735246","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"retention","key":"9c3ad1d7372a55d8cf0b9082b4067a661d5d38cb23098081f516d01267d8c4b8","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"returns","key":"d03954ef500ec035d6606b1cb50356ba3eae729c60ba39dc977cd85c772b2ec4","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"seats","key":"aedb2497d4b5e0d84f126611b04eb48d81f157c48adcc9f0d0dcaa8bbbe4cec9","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"sso","key":"3123161295d4128990a5727dea97704321bf5a77c54c14a28d774f47b63e4c94","passed":false,"note":"Only Enterprise has SSO."}
+{"suite":"support-answers","scorer":"similarity","case_id":"storage","key":"866b41f5ed217c1a712fff90b3983740e8a582d6c8fc9c0d686a32dd1bd5e31e","passed":false,"note":"10 GB instead of 100 GB."}
+{"suite":"support-answers","scorer":"similarity","case_id":"student","key":"64ac7056ad53bff118302a6d4faa656b0fc3b69e19f3a027df40a24c79e0946c","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"support-hours","key":"726e061273d58420def88ecd01f7106409844bab6c75287c0d27f76a11b81f0d","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"swap","key":"dcc69199dba33af376117a51f0e8ae65c2b129562bc26dd649c5b3398d327733","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"trial","key":"6b1d269d5c5f9764b67c82cdc48281cd78c6a825cb97518fdf02b35285c03758","passed":false,"note":"Says 30 days, the policy is 14."}
+{"suite":"support-answers","scorer":"similarity","case_id":"uptime","key":"260d92c4cbd49df5c2ec12e9a151d2dfa4848ed866c70812aee58b097303053e","passed":true,"note":""}
+{"suite":"support-answers","scorer":"similarity","case_id":"warranty","key":"3d5a70c9ef4c263acb852bc054166143b0d8a4298af4994a56a79cc090c5f606","passed":true,"note":"24 months is 2 years."}
+{"suite":"support-answers","scorer":"similarity","case_id":"webhook","key":"9b459c276c244f02b3fee53d14abf159b426b4b4d292b361ceb103196a6371a9","passed":false,"note":"They are retried 8 times."}

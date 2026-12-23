@@ -17,14 +17,24 @@ from fastapi.staticfiles import StaticFiles
 
 from llm_eval import __version__
 from llm_eval.api.schemas import (
+    LabelIn,
     ResultOut,
     ResultPage,
+    ReviewItemOut,
+    ReviewOut,
     RunOut,
     StartRunIn,
     StartRunOut,
     SuiteFileOut,
     SuiteOut,
     TrendPoint,
+)
+from llm_eval.calibration import (
+    Calibration,
+    HumanLabel,
+    calibrate,
+    review_items,
+    run_scorers,
 )
 from llm_eval.config import Settings, get_settings
 from llm_eval.errors import LLMEvalError, NotFoundError, SuiteError
@@ -71,7 +81,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
     )
 
@@ -247,6 +257,64 @@ def create_app(
                 for r in page
             ],
         )
+
+    # ------------------------------------------------------------------ human labels
+
+    @app.get("/api/runs/{run_id}/calibration", response_model=list[Calibration])
+    def calibration(run_id: str, repo: RepoDep) -> list[Calibration]:
+        """Every scorer of the run against the human labels, LLM judges first."""
+        report = repo.get_run(run_id)
+        labels: dict[str, dict[str, HumanLabel]] = {}
+        for x in repo.labels(report.suite_name):
+            labels.setdefault(x.scorer, {})[x.key] = x
+        return [calibrate(report, name, labels.get(name, {})) for name in run_scorers(report)]
+
+    @app.get("/api/runs/{run_id}/review", response_model=ReviewOut)
+    def review(
+        run_id: str,
+        scorer: str,
+        repo: RepoDep,
+        limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    ) -> ReviewOut:
+        report = repo.get_run(run_id)
+        if scorer not in run_scorers(report):
+            raise NotFoundError(f"run {run_id!r} has no scorer {scorer!r}")
+        done = {x.key for x in repo.labels(report.suite_name, scorer)}
+        items = review_items(report, scorer)
+        todo = [i for i in items if i.key not in done]
+        return ReviewOut(
+            scorer=scorer,
+            total=len(items),
+            labelled=len(items) - len(todo),
+            items=[
+                ReviewItemOut(
+                    key=i.key,
+                    case_id=i.results[0].case_id,
+                    rendered_prompt=i.results[0].rendered_prompt,
+                    expected=i.results[0].expected,
+                    output=i.results[0].output,
+                    n_results=len(i.results),
+                )
+                for i in todo[:limit]
+            ],
+        )
+
+    @app.put("/api/runs/{run_id}/labels", response_model=HumanLabel)
+    def put_label(run_id: str, body: LabelIn, repo: RepoDep) -> HumanLabel:
+        report = repo.get_run(run_id)
+        item = next((i for i in review_items(report, body.scorer) if i.key == body.key), None)
+        if item is None:
+            raise NotFoundError(f"run {run_id!r} has no such answer for {body.scorer!r}")
+        label = HumanLabel(
+            suite=report.suite_name, case_id=item.results[0].case_id, **body.model_dump()
+        )
+        repo.save_labels([label])
+        return label
+
+    @app.delete("/api/runs/{run_id}/labels", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_label(run_id: str, scorer: str, key: str, repo: RepoDep) -> None:
+        report = repo.get_run(run_id, with_results=False)
+        repo.delete_label(report.suite_name, scorer, key)
 
     @app.get("/api/compare", response_model=Comparison)
     def compare_runs(
