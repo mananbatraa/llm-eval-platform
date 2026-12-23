@@ -28,7 +28,12 @@ export function RunPage() {
       {r?.status === "completed" && (
         <>
           <CellTable run={r} />
-          <PreviousRunLink run={r} />
+          <div className="actions">
+            <PreviousRunLink run={r} />
+            <Link className="button secondary" to={`/runs/${encodeURIComponent(r.id)}/review`}>
+              Check scorers against people
+            </Link>
+          </div>
           <Results run={r} />
         </>
       )}
@@ -179,11 +184,9 @@ function PreviousRunLink({ run }: { run: Run }) {
   }, [runs.data, run.id]);
   if (!prev) return null;
   return (
-    <p>
-      <Link className="button" to={`/compare?base=${encodeURIComponent(prev.id)}&head=${encodeURIComponent(run.id)}`}>
-        Compare with previous run ({prev.id})
-      </Link>
-    </p>
+    <Link className="button" to={`/compare?base=${encodeURIComponent(prev.id)}&head=${encodeURIComponent(run.id)}`}>
+      Compare with previous run ({prev.id})
+    </Link>
   );
 }
 

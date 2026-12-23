@@ -114,6 +114,7 @@ fieldset.chips { border: none; padding: 0; }
 .table-wrap { overflow-x: auto; }
 table.data { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
 table.data th { text-align: left; font-weight: 600; color: var(--text-secondary); border-bottom: 1px solid var(--border); padding: 0.4rem 0.6rem; white-space: nowrap; }
+table.data th.num { text-align: right; }
 table.data td { border-bottom: 1px solid var(--grid); padding: 0.4rem 0.6rem; vertical-align: middle; }
 table.data tr.selected td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 table.data.compact td, table.data.compact th { padding: 0.25rem 0.5rem; }
@@ -180,3 +181,16 @@ td.reason { color: var(--text-secondary); max-width: 40rem; }
   color: var(--text-secondary);
 }
 strong.neg { color: var(--critical-ink); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 0 0 1rem; }
+a.button.secondary { background: var(--surface-1); color: var(--accent); border-color: var(--border); }
+
+.review-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-top: 0.9rem; }
+.review-actions .grow { min-width: 14rem; }
+.review-actions kbd { font: inherit; font-size: 0.75rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; margin-left: 0.3rem; color: var(--text-secondary); }
+.stats { display: flex; flex-wrap: wrap; gap: 0.75rem 2.25rem; margin: 0 0 1rem; }
+.stats dt { color: var(--text-secondary); font-size: 0.8rem; }
+.stats dd { margin: 0; font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stats dd .small { font-weight: 400; }
+.calibration-tables { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.5rem; align-items: start; }
+@media (max-width: 760px) { .calibration-tables { grid-template-columns: 1fr; } }

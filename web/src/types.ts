@@ -177,3 +177,65 @@ export interface Comparison {
   over_budget?: boolean;
   too_flaky?: string[];
 }
+
+export interface CutoffStats {
+  cutoff: number;
+  /** The same pass mark on an LLM judge's 1-5 scale. */
+  raw_score: number | null;
+  current: boolean;
+  agreement: number;
+  kappa: number | null;
+  false_pass: number;
+  false_fail: number;
+}
+
+export interface Disagreement {
+  key: string;
+  case_id: string;
+  cell: string;
+  repeat: number;
+  human_passed: boolean;
+  scorer_passed: boolean;
+  value: number;
+  reason: string;
+  note: string;
+  output: string | null;
+}
+
+export interface Calibration {
+  run_id: string;
+  suite_name: string;
+  scorer: string;
+  is_judge: boolean;
+  n_answers: number;
+  n_labels: number;
+  n_judgements: number;
+  n_scorer_errors: number;
+  confusion: { true_pass: number; false_pass: number; false_fail: number; true_fail: number };
+  agreement: number | null;
+  kappa: number | null;
+  kappa_ci: [number, number] | null;
+  strength: string | null;
+  false_pass_rate: number | null;
+  false_fail_rate: number | null;
+  cutoffs: CutoffStats[];
+  suggested_cutoff: CutoffStats | null;
+  disagreements: Disagreement[];
+}
+
+/** An answer to label; the API leaves the scorer's verdict out on purpose. */
+export interface ReviewItem {
+  key: string;
+  case_id: string;
+  rendered_prompt: string;
+  expected: unknown;
+  output: string | null;
+  n_results: number;
+}
+
+export interface ReviewQueue {
+  scorer: string;
+  total: number;
+  labelled: number;
+  items: ReviewItem[];
+}

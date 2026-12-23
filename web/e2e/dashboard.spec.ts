@@ -80,3 +80,35 @@ test("sample every case several times and inspect the flaky ones", async ({ page
   await expect(page.locator("li.result summary").getByText("I'm not sure.").first()).toBeVisible();
   await expect(page.locator("li.result .tag", { hasText: "#3" }).first()).toBeVisible();
 });
+
+test("label answers blind and see how far a scorer agrees", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Suite file").selectOption("support-answers.yaml");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("link", { name: "Check scorers against people" }).click();
+  await expect(page.getByLabel("Scorer")).toHaveValue("key_fact");
+
+  const answer = page.getByTestId("answer");
+  const status = page.getByRole("status");
+  const total = 24;
+  for (let i = 0; i < total; i++) {
+    await expect(status).toHaveText(`${i} of ${total} labelled`);
+    // A strict reviewer: only answers that mention a number pass.
+    await page.keyboard.press(/\d/.test((await answer.textContent())!) ? "p" : "f");
+  }
+  await expect(page.getByText("Every answer has a label.")).toBeVisible();
+  const panel = page.getByRole("region", { name: "agreement with people" });
+  await expect(panel).toContainText("24 of 24 answers labelled");
+  await expect(panel.getByTestId("kappa")).toContainText("95% CI");
+  await expect(panel.getByRole("table", { name: "disagreements" })).toContainText("warranty");
+
+  // labels belong to the answers, so a second run of the suite is labelled already
+  await page.goto("/");
+  await page.getByLabel("Suite file").selectOption("support-answers.yaml");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("link", { name: "Check scorers against people" }).click();
+  await expect(status).toHaveText("24 of 24 labelled");
+
+  await page.getByLabel("Scorer").selectOption("similarity");
+  await expect(status).toHaveText("0 of 24 labelled");
+});

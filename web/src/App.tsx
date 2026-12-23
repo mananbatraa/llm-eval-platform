@@ -1,5 +1,6 @@
 import { BrowserRouter, Link, NavLink, Route, Routes } from "react-router";
 import { ComparePage } from "./pages/ComparePage";
+import { ReviewPage } from "./pages/ReviewPage";
 import { RunPage } from "./pages/RunPage";
 import { SuitePage } from "./pages/SuitePage";
 import { SuitesPage } from "./pages/SuitesPage";
@@ -23,6 +24,7 @@ export function AppRoutes() {
           <Route path="/" element={<SuitesPage />} />
           <Route path="/suites/:name" element={<SuitePage />} />
           <Route path="/runs/:id" element={<RunPage />} />
+          <Route path="/runs/:id/review" element={<ReviewPage />} />
           <Route path="/compare" element={<ComparePage />} />
           <Route path="*" element={<p>Page not found. <Link to="/">Back to suites</Link></p>} />
         </Routes>
