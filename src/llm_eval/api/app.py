@@ -32,7 +32,9 @@ from llm_eval.api.schemas import (
 from llm_eval.calibration import (
     Calibration,
     HumanLabel,
+    ReviewerName,
     calibrate,
+    hide_unlabelled,
     review_items,
     run_scorers,
 )
@@ -261,25 +263,37 @@ def create_app(
     # ------------------------------------------------------------------ human labels
 
     @app.get("/api/runs/{run_id}/calibration", response_model=list[Calibration])
-    def calibration(run_id: str, repo: RepoDep) -> list[Calibration]:
-        """Every scorer of the run against the human labels, LLM judges first."""
+    def calibration(
+        run_id: str, repo: RepoDep, blind_for: ReviewerName | None = None
+    ) -> list[Calibration]:
+        """Every scorer of the run against the human labels, LLM judges first.
+
+        With ``blind_for``, verdicts on answers that reviewer has not labelled are left out.
+        """
         report = repo.get_run(run_id)
-        labels: dict[str, dict[str, HumanLabel]] = {}
-        for x in repo.labels(report.suite_name):
-            labels.setdefault(x.scorer, {})[x.key] = x
-        return [calibrate(report, name, labels.get(name, {})) for name in run_scorers(report)]
+        labels = repo.labels(report.suite_name)
+        cals = [calibrate(report, name, labels) for name in run_scorers(report)]
+        if blind_for is None:
+            return cals
+        return [
+            hide_unlabelled(
+                c, {x.key for x in labels if (x.scorer, x.reviewer) == (c.scorer, blind_for)}
+            )
+            for c in cals
+        ]
 
     @app.get("/api/runs/{run_id}/review", response_model=ReviewOut)
     def review(
         run_id: str,
         scorer: str,
         repo: RepoDep,
+        reviewer: ReviewerName = "",
         limit: Annotated[int, Query(ge=1, le=200)] = 20,
     ) -> ReviewOut:
         report = repo.get_run(run_id)
         if scorer not in run_scorers(report):
             raise NotFoundError(f"run {run_id!r} has no scorer {scorer!r}")
-        done = {x.key for x in repo.labels(report.suite_name, scorer)}
+        done = {x.key for x in repo.labels(report.suite_name, scorer) if x.reviewer == reviewer}
         items = review_items(report, scorer)
         todo = [i for i in items if i.key not in done]
         return ReviewOut(
@@ -312,9 +326,11 @@ def create_app(
         return label
 
     @app.delete("/api/runs/{run_id}/labels", status_code=status.HTTP_204_NO_CONTENT)
-    def delete_label(run_id: str, scorer: str, key: str, repo: RepoDep) -> None:
+    def delete_label(
+        run_id: str, scorer: str, key: str, repo: RepoDep, reviewer: ReviewerName = ""
+    ) -> None:
         report = repo.get_run(run_id, with_results=False)
-        repo.delete_label(report.suite_name, scorer, key)
+        repo.delete_label(report.suite_name, scorer, key, reviewer)
 
     @app.get("/api/compare", response_model=Comparison)
     def compare_runs(

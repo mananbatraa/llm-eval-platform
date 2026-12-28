@@ -2,6 +2,7 @@
 # hand. Runs offline: the answers are canned, including paraphrases and confident mistakes.
 # The hand-written verdicts are in ../labels/support-answers.jsonl; compare them with
 #   llm-eval calibrate <run> --labels examples/labels/support-answers.jsonl
+# Add --labels examples/labels/support-answers-second-reader.jsonl to see how far people agree.
 name: support-answers
 description: Policy questions with canned answers, to calibrate scorers against human labels.
 dataset:

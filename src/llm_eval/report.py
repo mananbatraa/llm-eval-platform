@@ -126,14 +126,19 @@ def calibration_markdown(cals: list[Calibration]) -> str:
     lines = [
         "### Scorers vs human labels",
         "",
-        "| scorer | labels | kappa | 95% CI | agreement | wrong pass | wrong fail |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| scorer | labels | kappa | 95% CI | agreement | wrong pass | wrong fail "
+        "| people vs people |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for c in cals:
         ci = "-" if c.kappa_ci is None else f"{c.kappa_ci[0]:.2f} to {c.kappa_ci[1]:.2f}"
         kappa = "-" if c.kappa is None else f"{c.kappa:.2f} ({c.strength})"
+        people = "-"
+        if c.human is not None:
+            alpha = "alpha -" if c.human.alpha is None else f"alpha {c.human.alpha:.2f}"
+            people = f"{alpha} on {c.human.n_answers}"
         lines.append(
             f"| {c.scorer} | {c.n_labels}/{c.n_answers} | {kappa} | {ci} | {_pct(c.agreement)} "
-            f"| {c.confusion.false_pass} | {c.confusion.false_fail} |"
+            f"| {c.confusion.false_pass} | {c.confusion.false_fail} | {people} |"
         )
     return "\n".join(lines) + "\n"
