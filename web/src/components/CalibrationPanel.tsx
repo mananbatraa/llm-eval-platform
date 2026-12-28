@@ -50,6 +50,7 @@ export function CalibrationPanel({ c }: { c: Calibration }) {
           <dd>{pct(c.false_fail_rate)}</dd>
         </div>
       </dl>
+      <HumanCeiling c={c} />
       <div className="calibration-tables">
         <table className="data compact" aria-label="verdict counts">
           <thead>
@@ -139,7 +140,81 @@ export function CalibrationPanel({ c }: { c: Calibration }) {
           </div>
         </>
       )}
+      {c.split_answers.length > 0 && (
+        <>
+          <h3>People are split</h3>
+          <div className="table-wrap">
+            <table className="data compact" aria-label="split answers">
+              <thead>
+                <tr>
+                  <th>case</th>
+                  <th>answer</th>
+                  <th>verdicts</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.split_answers.map((s) => (
+                  <tr key={s.key}>
+                    <td className="mono">{s.case_id}</td>
+                    <td>{s.output}</td>
+                    <td>
+                      <ul className="votes">
+                        {s.votes.map((v) => (
+                          <li key={v.reviewer}>
+                            <Verdict passed={v.passed} /> {v.reviewer || "unnamed"}
+                            {v.note && <span className="muted">: {v.note}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {c.n_hidden > 0 && (
+        <p className="muted small">
+          {c.n_hidden} more {c.n_hidden === 1 ? "row appears" : "rows appear"} here once you have labelled those answers
+          yourself.
+        </p>
+      )}
     </section>
+  );
+}
+
+/** How far people agree with each other: what one can expect of a scorer. */
+function HumanCeiling({ c }: { c: Calibration }) {
+  const h = c.human;
+  if (!h) {
+    return (
+      <p className="muted small">
+        Ask a second person to label some of these answers to see how far people agree with each other.
+      </p>
+    );
+  }
+  const ci = h.alpha_ci ? `, 95% CI ${num(h.alpha_ci[0])} to ${num(h.alpha_ci[1])}` : "";
+  return (
+    <div data-testid="human-agreement">
+      <p>
+        Between people:{" "}
+        <strong title="Krippendorff's alpha: agreement beyond chance, on the same scale as kappa">
+          alpha {num(h.alpha)}
+        </strong>
+        {h.alpha !== null && ` (${h.strength}${ci})`}, {pct(h.agreement)} agreement on {h.n_answers}{" "}
+        {h.n_answers === 1 ? "answer" : "answers"} with several labels.{" "}
+        <span className="muted">
+          Labels: {c.reviewers.map((r) => `${r.reviewer || "unnamed"} ${r.n_labels}`).join(", ")}.
+        </span>
+      </p>
+      {h.scorer_at_ceiling && (
+        <p>
+          {c.scorer} agrees with people as well as they agree with each other. Settle the split answers before tuning it
+          further.
+        </p>
+      )}
+    </div>
   );
 }
 

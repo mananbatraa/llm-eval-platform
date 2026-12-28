@@ -194,3 +194,4 @@ a.button.secondary { background: var(--surface-1); color: var(--accent); border-
 .stats dd .small { font-weight: 400; }
 .calibration-tables { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.5rem; align-items: start; }
 @media (max-width: 760px) { .calibration-tables { grid-template-columns: 1fr; } }
+.votes { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
