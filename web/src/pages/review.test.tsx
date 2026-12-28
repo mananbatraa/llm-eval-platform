@@ -6,7 +6,10 @@ import { AppRoutes } from "../App";
 import { mockFetch } from "../test/fixtures";
 import type { Calibration, ReviewItem } from "../types";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
 
 const answer = (id: string): ReviewItem => ({
   key: id.repeat(64).slice(0, 64),
@@ -23,6 +26,7 @@ const calibration = (over: Partial<Calibration> = {}): Calibration => ({
   confusion: { true_pass: 0, false_pass: 0, false_fail: 0, true_fail: 0 },
   agreement: null, kappa: null, kappa_ci: null, strength: null, false_pass_rate: null, false_fail_rate: null,
   cutoffs: [], suggested_cutoff: null, disagreements: [],
+  reviewers: [], human: null, split_answers: [], n_hidden: 0,
   ...over,
 });
 
@@ -30,19 +34,22 @@ const calibration = (over: Partial<Calibration> = {}): Calibration => ({
 function server({ failSaves = false } = {}) {
   const items = ["a", "b", "c"].map(answer);
   const labels = new Map<string, { passed: boolean; note: string }>();
+  // the unnamed reviewer's labels are keyed by answer alone, everyone else's by name and answer
+  const id = (reviewer: string | null, key: string) => (reviewer ? `${reviewer}/${key}` : key);
   const fetch = mockFetch([
-    [/\/calibration$/, () => [calibration({ n_labels: labels.size }), calibration({ scorer: "label", is_judge: false })]],
-    [/\/review\?/, () => ({
-      scorer: "judge", total: 3, labelled: labels.size, items: items.filter((i) => !labels.has(i.key)),
-    })],
+    [/\/calibration\?blind_for=/, () => [calibration({ n_labels: labels.size }), calibration({ scorer: "label", is_judge: false })]],
+    [/\/review\?/, (url) => {
+      const todo = items.filter((i) => !labels.has(id(url.searchParams.get("reviewer"), i.key)));
+      return { scorer: "judge", total: 3, labelled: 3 - todo.length, items: todo };
+    }],
     [/\/labels/, (url, init) => {
       if (failSaves) return new Response(JSON.stringify({ detail: "database is locked" }), { status: 500 });
       if (init?.method === "DELETE") {
-        labels.delete(url.searchParams.get("key")!);
+        labels.delete(id(url.searchParams.get("reviewer"), url.searchParams.get("key")!));
         return new Response(null, { status: 204 });
       }
-      const body = JSON.parse(String(init!.body)) as { key: string; passed: boolean; note: string };
-      labels.set(body.key, body);
+      const body = JSON.parse(String(init!.body)) as { key: string; reviewer: string; passed: boolean; note: string };
+      labels.set(id(body.reviewer, body.key), body);
       return body;
     }],
   ]);
@@ -80,7 +87,7 @@ describe("ReviewPage", () => {
     await shown("c");
     expect(labels.get(answer("b").key)).toMatchObject({ passed: false });
     await userEvent.keyboard("p");
-    expect(await screen.findByText("Every answer has a label.")).toBeInTheDocument();
+    expect(await screen.findByText("You have labelled every answer.")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("3 of 3 labelled");
   });
 
@@ -111,12 +118,69 @@ describe("ReviewPage", () => {
     await shown("a");
   });
 
+  it("gives each reviewer a queue of their own and remembers the name", async () => {
+    const { labels } = server();
+    const page = open();
+    await shown("a");
+    await userEvent.click(screen.getByRole("button", { name: /Pass/ }));
+    await shown("b");
+
+    // typing a name full of shortcut keys labels nothing; Enter applies it
+    await userEvent.type(screen.getByLabelText("Your name"), "  Pip  Fuss {Enter}");
+    await shown("a");
+    expect(screen.getByRole("status")).toHaveTextContent("0 of 3 labelled");
+    expect(labels.size).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: /Fail/ }));
+    await shown("b");
+    expect(labels.get(`Pip Fuss/${answer("a").key}`)).toMatchObject({ passed: false });
+    expect(labels.get(answer("a").key)).toMatchObject({ passed: true });
+
+    // undo takes back this reviewer's verdict only
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await shown("a");
+    expect([...labels.keys()]).toEqual([answer("a").key]);
+
+    page.unmount();
+    open();
+    await shown("a");
+    expect(screen.getByLabelText("Your name")).toHaveValue("Pip Fuss");
+  });
+
+  it("shows how far people agree, where they are split and what is held back", async () => {
+    mockFetch([
+      [/\/calibration\?blind_for=/, () => [calibration({
+        n_labels: 3, kappa: 0.62, strength: "substantial", agreement: 0.8,
+        reviewers: [{ reviewer: "", n_labels: 3 }, { reviewer: "ana", n_labels: 2 }],
+        human: {
+          n_answers: 2, n_split: 1, agreement: 0.5, alpha: 0.4, alpha_ci: [0.1, 0.7], strength: "fair",
+          scorer_at_ceiling: true,
+        },
+        split_answers: [{
+          key: "k", case_id: "t09", output: "Team plan",
+          votes: [{ reviewer: "", passed: true, note: "" }, { reviewer: "ana", passed: false, note: "old name" }],
+        }],
+        n_hidden: 2,
+      })]],
+      [/\/review\?/, () => ({ scorer: "judge", total: 3, labelled: 3, items: [] })],
+    ]);
+    open();
+    const people = await screen.findByTestId("human-agreement");
+    expect(people).toHaveTextContent("alpha 0.40 (fair, 95% CI 0.10 to 0.70), 50.0% agreement on 2 answers");
+    expect(people).toHaveTextContent("Labels: unnamed 3, ana 2.");
+    expect(people).toHaveTextContent("judge agrees with people as well as they agree with each other");
+    const split = screen.getByRole("table", { name: "split answers" });
+    const votes = within(within(split).getByRole("row", { name: /t09/ })).getAllByRole("listitem");
+    expect(votes[0]).toHaveTextContent(/pass unnamed$/);
+    expect(votes[1]).toHaveTextContent(/fail ana: old name$/);
+    expect(screen.getByText(/2 more rows appear here once you have labelled/)).toBeInTheDocument();
+  });
+
   it("shows agreement, pass marks and disagreements", async () => {
     const mark = (raw: number, kappa: number, current = false) => ({
       cutoff: (raw - 1) / 4, raw_score: raw, current, agreement: 0.8, kappa, false_pass: 1, false_fail: 2,
     });
     mockFetch([
-      [/\/calibration$/, () => [calibration({
+      [/\/calibration\?blind_for=/, () => [calibration({
         n_labels: 3, kappa: 0.62, kappa_ci: [0.31, 0.88], strength: "substantial", agreement: 0.8,
         false_pass_rate: 0.25, false_fail_rate: 0.1,
         confusion: { true_pass: 9, false_pass: 2, false_fail: 1, true_fail: 6 },

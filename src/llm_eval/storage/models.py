@@ -81,13 +81,14 @@ class CompletionCacheRow(Base):
 
 
 class HumanLabelRow(Base):
-    """A person's verdict on one answer, keyed by its content so it outlives the run."""
+    """One person's verdict on one answer, keyed by its content so it outlives the run."""
 
     __tablename__ = "human_labels"
 
     suite_name: Mapped[str] = mapped_column(String(200), primary_key=True)
     scorer: Mapped[str] = mapped_column(String(200), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    reviewer: Mapped[str] = mapped_column(String(100), primary_key=True, default="")
     case_id: Mapped[str] = mapped_column(String(200))
     passed: Mapped[bool] = mapped_column(Boolean)
     note: Mapped[str] = mapped_column(Text, default="")

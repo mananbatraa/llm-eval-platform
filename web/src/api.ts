@@ -66,13 +66,19 @@ export const api = {
     request<Comparison>(`/api/compare${qs({ base, head, max_drop: maxDrop })}`, { signal }),
   startRun: (body: { suite_file: string; models?: string[]; label?: string; cache?: "off" | "use" | "refresh"; repeats?: number }) =>
     request<{ run_id: string; status: string }>("/api/runs", { method: "POST", body: JSON.stringify(body) }),
-  calibration: (id: string, signal?: AbortSignal) =>
-    request<Calibration[]>(`/api/runs/${encodeURIComponent(id)}/calibration`, { signal }),
-  review: (id: string, scorer: string, signal?: AbortSignal) =>
-    request<ReviewQueue>(`/api/runs/${encodeURIComponent(id)}/review${qs({ scorer, limit: 200 })}`, { signal }),
-  saveLabel: (id: string, body: { scorer: string; key: string; passed: boolean; note?: string }) =>
+  // an empty blind_for is the unnamed reviewer, so it must be sent (qs would drop it)
+  calibration: (id: string, reviewer: string, signal?: AbortSignal) =>
+    request<Calibration[]>(
+      `/api/runs/${encodeURIComponent(id)}/calibration?blind_for=${encodeURIComponent(reviewer)}`,
+      { signal },
+    ),
+  review: (id: string, scorer: string, reviewer: string, signal?: AbortSignal) =>
+    request<ReviewQueue>(`/api/runs/${encodeURIComponent(id)}/review${qs({ scorer, reviewer, limit: 200 })}`, {
+      signal,
+    }),
+  saveLabel: (id: string, body: { scorer: string; key: string; reviewer: string; passed: boolean; note?: string }) =>
     request<unknown>(`/api/runs/${encodeURIComponent(id)}/labels`, { method: "PUT", body: JSON.stringify(body) }),
-  deleteLabel: (id: string, scorer: string, key: string) =>
-    request<void>(`/api/runs/${encodeURIComponent(id)}/labels${qs({ scorer, key })}`, { method: "DELETE" }),
+  deleteLabel: (id: string, scorer: string, key: string, reviewer: string) =>
+    request<void>(`/api/runs/${encodeURIComponent(id)}/labels${qs({ scorer, key, reviewer })}`, { method: "DELETE" }),
   deleteRun: (id: string) => request<void>(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };

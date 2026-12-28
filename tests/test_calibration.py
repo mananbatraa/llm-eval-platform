@@ -8,6 +8,8 @@ from pathlib import Path
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from typer.testing import CliRunner
 
 from llm_eval.api import create_app
@@ -20,7 +22,10 @@ from llm_eval.calibration import (
     cohen_kappa,
     dump_labels,
     gate_failures,
+    hide_unlabelled,
+    human_agreement,
     kappa_ci,
+    parse_label_files,
     parse_labels,
     review_items,
     run_scorers,
@@ -32,11 +37,13 @@ from llm_eval.errors import LLMEvalError, NotFoundError
 from llm_eval.results import Score
 from llm_eval.service import execute
 from llm_eval.storage import Repository
+from llm_eval.storage.repository import add_reviewer_to_label_key
 from llm_eval.suite import Suite
 
 from .conftest import EXAMPLES, ROOT, make_report, make_result, message_json
 
 LABELS = ROOT / "examples" / "labels" / "support-answers.jsonl"
+SECOND = LABELS.with_name("support-answers-second-reader.jsonl")
 
 
 def judged(case: str, raw: int, *, pass_score: int = 4, output: str | None = None, **kw):
@@ -50,19 +57,22 @@ def judged(case: str, raw: int, *, pass_score: int = 4, output: str | None = Non
     return r
 
 
-def human(result, passed: bool, *, scorer: str = "judge", suite: str = "s", note: str = ""):
+def human(
+    result, passed: bool, *, scorer: str = "judge", suite: str = "s", note: str = "", by: str = ""
+):
     return HumanLabel(
         suite=suite,
         scorer=scorer,
         case_id=result.case_id,
         key=answer_key(result),
+        reviewer=by,
         passed=passed,
         note=note,
     )
 
 
 def run_against(results, verdicts, **kw):
-    labels = {x.key: x for x in (human(r, v) for r, v in zip(results, verdicts, strict=False)) if x}
+    labels = [human(r, v) for r, v in zip(results, verdicts, strict=False)]
     return calibrate(make_report("r", results), "judge", labels, **kw)
 
 
@@ -195,10 +205,10 @@ def test_repeated_answers_share_one_label():
 
 def test_no_labels_and_unknown_scorer():
     report = make_report("r", [judged("a", 5)])
-    cal = calibrate(report, "judge", {})
+    cal = calibrate(report, "judge", [])
     assert (cal.n_labels, cal.kappa, cal.agreement, cal.cutoffs) == (0, None, None, [])
     with pytest.raises(LLMEvalError, match="no scorer 'nope' \\(scorers: judge\\)"):
-        calibrate(report, "nope", {})
+        calibrate(report, "nope", [])
 
 
 def test_answer_key_covers_what_a_grader_sees():
@@ -232,6 +242,100 @@ def test_gate():
     assert "undefined" in gate_failures(one_sided, min_kappa=0, min_labels=1)[0]
 
 
+# ------------------------------------------------------------------- several reviewers
+
+
+def test_alpha_matches_a_worked_example():
+    # Krippendorff (2011), example A: two observers, ten units, binary data -> alpha 0.095
+    meg = [0, 1, 0, 0, 0, 0, 0, 0, 1, 0]
+    owen = [1, 1, 1, 0, 0, 1, 0, 0, 0, 0]
+    got = human_agreement((a + b, 2 - a - b) for a, b in zip(meg, owen, strict=True))
+    assert got.alpha == pytest.approx(0.095, abs=5e-4)
+    assert (got.n_answers, got.n_split, got.agreement) == (10, 4, pytest.approx(0.6))
+
+
+def test_human_agreement_edge_cases():
+    assert human_agreement([]) is None
+    assert human_agreement([(1, 0), (0, 1)]) is None  # nobody labelled the same answer
+    perfect = human_agreement([(2, 0), (0, 3), (1, 0)])
+    assert (perfect.n_answers, perfect.n_split, perfect.alpha) == (2, 0, pytest.approx(1))
+    one_verdict = human_agreement([(2, 0), (3, 0)])
+    assert (one_verdict.alpha, one_verdict.alpha_ci, one_verdict.agreement) == (None, None, 1)
+    # three people, 2 to 1: one of the three pairs agrees
+    assert human_agreement([(2, 1)]).agreement == pytest.approx(1 / 3)
+
+
+def test_alpha_ci_is_reproducible_and_contains_the_estimate():
+    votes = [(2, 0)] * 12 + [(0, 2)] * 10 + [(1, 1)] * 4
+    got = human_agreement(votes)
+    low, high = got.alpha_ci
+    assert low < got.alpha < high <= 1
+    assert human_agreement(votes) == got
+
+
+def test_scorer_is_compared_with_every_reviewer():
+    results = [judged("a", 5), judged("b", 1), judged("c", 5), judged("d", 1)]
+    labels = [human(r, v, by="ana") for r, v in zip(results, [1, 0, 1, 0], strict=True)]
+    labels += [human(r, v, by="ben") for r, v in zip(results, [1, 0, 0, 1], strict=True)]
+    labels.append(human(results[0], False, scorer="other", by="cy"))  # not about this scorer
+    cal = calibrate(make_report("r", results), "judge", labels)
+    assert (cal.n_labels, cal.n_judgements) == (4, 8)
+    # split answers count for and against the scorer instead of being dropped
+    assert cal.confusion == Confusion(true_pass=3, false_pass=1, false_fail=1, true_fail=3)
+    assert [(r.reviewer, r.n_labels) for r in cal.reviewers] == [("ana", 4), ("ben", 4)]
+    assert (cal.human.n_answers, cal.human.n_split) == (4, 2)
+    assert [x.case_id for x in cal.split_answers] == ["c", "d"]
+    assert [(v.reviewer, v.passed) for v in cal.split_answers[0].votes] == [
+        ("ana", True), ("ben", False),
+    ]  # fmt: skip
+    assert cal.disagreements == []  # the scorer always has one of the two on its side
+    assert cal.human.scorer_at_ceiling is True
+
+
+def test_disagreement_needs_a_majority_and_carries_its_notes():
+    r = judged("a", 5)
+    labels = [
+        human(r, False, by="ana", note="wrong"),
+        human(r, True, by="ben", note="fine"),
+        human(r, False, by="cy", note="outdated"),
+    ]
+    (d,) = calibrate(make_report("r", [r]), "judge", labels).disagreements
+    assert (d.human_passed, d.scorer_passed, d.note) == (False, True, "wrong; outdated")
+
+
+def test_scorer_below_the_ceiling_and_single_reviewer():
+    results = [judged("a", 5), judged("b", 5), judged("c", 1)]
+    verdicts = [True, False, False]
+    both = [human(r, v, by=n) for n in ("ana", "ben") for r, v in zip(results, verdicts)]  # noqa: B905
+    cal = calibrate(make_report("r", results), "judge", both)
+    assert cal.human.alpha == pytest.approx(1)
+    assert cal.human.scorer_at_ceiling is False
+    alone = calibrate(make_report("r", results), "judge", both[:3])
+    assert (alone.human, alone.split_answers) == (None, [])
+    assert alone.kappa == pytest.approx(cal.kappa)  # agreeing people do not move the estimate
+
+
+def test_two_reviewers_do_not_double_the_evidence():
+    results = [judged(f"c{i}", 5 if i % 2 else 1) for i in range(20)]
+    verdicts = [bool(i % 2) != (i in (3, 8)) for i in range(20)]
+    one = [human(r, v, by="ana") for r, v in zip(results, verdicts, strict=True)]
+    two = one + [x.model_copy(update={"reviewer": "ben"}) for x in one]
+    report = make_report("r", results)
+    assert calibrate(report, "judge", two).kappa_ci == pytest.approx(
+        calibrate(report, "judge", one).kappa_ci
+    )
+
+
+def test_hide_unlabelled_counts_what_it_withholds():
+    a, b = judged("a", 5), judged("b", 5)
+    labels = [human(a, False), human(b, True), human(b, False, by="ben")]
+    cal = calibrate(make_report("r", [a, b]), "judge", labels)
+    hidden = hide_unlabelled(cal, {answer_key(b)})
+    assert (hidden.disagreements, len(hidden.split_answers), hidden.n_hidden) == ([], 1, 1)
+    assert hidden.kappa == cal.kappa
+    assert len(cal.disagreements) == 1  # the input is left alone
+
+
 # ------------------------------------------------------------------- files and storage
 
 
@@ -244,6 +348,78 @@ def test_label_files_roundtrip_and_reject_bad_lines():
         parse_labels(text.splitlines()[0] + "\n{}", source="f")
     with pytest.raises(LLMEvalError, match="f:3: same answer already labelled on line 1"):
         parse_labels(text + text.splitlines()[0], source="f")
+
+
+def test_label_files_keep_reviewers_apart():
+    a = judged("a", 5)
+    mine, yours = human(a, True), human(a, False, by="  Ana   Lee ")
+    assert yours.reviewer == "Ana Lee"
+    assert '"reviewer"' not in dump_labels([mine])  # files from before reviewers stay the same
+    assert parse_labels(dump_labels([yours, mine])) == [mine, yours]
+    files = [("x", dump_labels([yours])), ("y", dump_labels([mine, yours]))]
+    with pytest.raises(LLMEvalError, match="y:2: same answer already labelled by Ana Lee on x:1"):
+        parse_label_files(files)
+
+
+OLD_LABELS_TABLE = """
+CREATE TABLE human_labels (
+    suite_name VARCHAR(200) NOT NULL, scorer VARCHAR(200) NOT NULL, key VARCHAR(64) NOT NULL,
+    case_id VARCHAR(200) NOT NULL, passed BOOLEAN NOT NULL, note TEXT NOT NULL,
+    updated_at {timestamp} NOT NULL, PRIMARY KEY (suite_name, scorer, key)
+)"""
+
+
+def check_label_upgrade(repo: Repository) -> None:
+    """A database from before reviewers keeps its labels and accepts a second opinion."""
+    a = judged("a", 5)
+    timestamp = "DATETIME" if repo.engine.dialect.name == "sqlite" else "TIMESTAMPTZ"
+    with repo.engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS human_labels"))
+        conn.execute(text(OLD_LABELS_TABLE.format(timestamp=timestamp)))
+        conn.execute(
+            text(
+                "INSERT INTO human_labels VALUES ('up', 'judge', :key, 'a', true, 'old', "
+                "'2026-12-23 10:00:00')"
+            ),
+            {"key": answer_key(a)},
+        )
+    repo.create_schema()
+    assert add_reviewer_to_label_key(repo.engine) is False  # nothing left to do
+    repo.create_schema()
+    repo.save_labels([human(a, False, suite="up", by="ben")])
+    assert [(x.reviewer, x.passed, x.note) for x in repo.labels("up")] == [
+        ("", True, "old"),
+        ("ben", False, ""),
+    ]
+    repo.delete_label("up", "judge", answer_key(a), "ben")
+    repo.delete_label("up", "judge", answer_key(a))
+
+
+def test_label_upgrade_sqlite(tmp_path):
+    check_label_upgrade(Repository(f"sqlite:///{tmp_path / 'old.db'}"))
+
+
+def test_failed_label_upgrade_leaves_the_old_table(tmp_path):
+    repo = Repository(f"sqlite:///{tmp_path / 'old.db'}")
+    with repo.engine.begin() as conn:
+        loose = OLD_LABELS_TABLE.format(timestamp="DATETIME").replace("TEXT NOT NULL", "TEXT")
+        conn.execute(text(loose))
+        # the new table refuses a missing note, so copying fails after the rename
+        conn.execute(
+            text("INSERT INTO human_labels VALUES ('s','j','k','a',1,NULL,'2026-12-23 10:00:00')")
+        )
+    with pytest.raises(IntegrityError):
+        repo.create_schema()
+    with repo.engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM human_labels")).scalar() == 1
+        tables = conn.execute(text("SELECT name FROM sqlite_master WHERE type = 'table'"))
+        assert "human_labels_without_reviewer" not in tables.scalars().all()
+
+
+@pytest.mark.postgres
+@pytest.mark.skipif(not os.environ.get("LLM_EVAL_TEST_POSTGRES_URL"), reason="no Postgres")
+def test_label_upgrade_postgres():
+    check_label_upgrade(Repository(os.environ["LLM_EVAL_TEST_POSTGRES_URL"]))
 
 
 def check_label_storage(repo: Repository) -> None:
@@ -308,7 +484,7 @@ async def test_labels_grade_a_new_judge_without_relabelling(repo, fake_anthropic
     fake = fake_anthropic(handler)
     before = await execute(suite("Be lenient."), repo=repo, client_factory=fake.client)
     repo.save_labels(human(r, r.expected == "1", suite="qa") for r in before.results)
-    labels = {x.key: x for x in repo.labels("qa", "judge")}
+    labels = repo.labels("qa", "judge")
     assert calibrate(before, "judge", labels).kappa == 0  # passes everything
 
     after = await execute(suite("Must equal the reference."), repo=repo, client_factory=fake.client)
@@ -355,6 +531,47 @@ def test_api_review_label_calibrate_and_undo(client, repo):
     assert client.delete("/api/runs/r1/labels", params=target).status_code == 404
     again = client.get("/api/runs/r1/review", params={"scorer": "judge", "limit": 1}).json()
     assert [i["case_id"] for i in again["items"]] == ["a"]
+
+
+def test_api_reviewers_are_blind_to_each_other(client, repo):
+    results = [judged("a", 5), judged("b", 5), judged("c", 1)]
+    repo.save_report(make_report("r1", results))
+
+    def queue(who: str):
+        params = {"scorer": "judge", "reviewer": who}
+        return client.get("/api/runs/r1/review", params=params).json()
+
+    def label(who: str, key: str, passed: bool):
+        body = {"scorer": "judge", "key": key, "passed": passed, "reviewer": who}
+        assert client.put("/api/runs/r1/labels", json=body).status_code == 200
+
+    def calibration(**params):
+        return client.get("/api/runs/r1/calibration", params=params).json()[0]
+
+    for item in queue("ana")["items"]:
+        label("ana", item["key"], False)
+    assert (queue("ana")["labelled"], queue("ana")["items"]) == (3, [])
+    # ben starts from the full queue, in the same order, and is not told that ana was here
+    ben = queue("ben")
+    assert (ben["labelled"], len(ben["items"])) == (0, 3)
+    assert "ana" not in json.dumps(ben)
+
+    assert len(calibration()["disagreements"]) == 2
+    before = calibration(blind_for="ben")
+    assert (before["disagreements"], before["n_hidden"]) == ([], 2)
+    label(" ben ", answer_key(results[0]), True)
+    after = calibration(blind_for="ben")
+    assert [x["case_id"] for x in after["split_answers"]] == ["a"]
+    assert after["n_hidden"] == 1
+    assert after["human"]["n_answers"] == 1
+
+    # undo removes only one's own verdict
+    target = {"scorer": "judge", "key": answer_key(results[0]), "reviewer": "ben"}
+    assert client.delete("/api/runs/r1/labels", params=target).status_code == 204
+    assert client.delete("/api/runs/r1/labels", params=target).status_code == 404
+    assert queue("ana")["labelled"] == 3
+    too_long = {"scorer": "judge", "reviewer": "x" * 101}
+    assert client.get("/api/runs/r1/review", params=too_long).status_code == 422
 
 
 def test_api_rejects_unknown_answers_and_scorers(client, repo):
@@ -411,6 +628,21 @@ def test_cli_example_gate_from_files_only(exported: str, env: Path):
     few = invoke(*base, "-s", "key_fact", "--min-labels", "50")
     assert few.exit_code == 1
     assert "only 24 labelled answers (need 50)" in few.output
+
+
+def test_cli_two_label_files(exported: str, env: Path):
+    both = ("--labels", str(LABELS), "--labels", str(SECOND))
+    res = invoke("calibrate", exported, *both, "-s", "key_fact")
+    assert res.exit_code == 0, res.output
+    assert "between people: alpha 0.83" in res.output
+    assert "on 24 answers with several labels" in res.output
+    assert "labels by reviewer: unnamed 24, second-reader 24" in res.output
+    assert "warranty: people are split (unnamed pass, second-reader fail)" in res.output
+    assert "alpha 0.83 on 24 |" in (env / "summary.md").read_text()
+    assert invoke("calibrate", exported, "--labels", str(LABELS), "--labels", "no").exit_code == 2
+    twice = invoke("calibrate", exported, "--labels", str(LABELS), "--labels", str(LABELS))
+    assert twice.exit_code == 2
+    assert "already labelled" in twice.output
 
 
 def test_cli_import_calibrate_export(exported: str, env: Path):

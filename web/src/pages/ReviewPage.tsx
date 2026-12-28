@@ -7,11 +7,35 @@ import { display } from "../format";
 import type { ReviewItem } from "../types";
 import { useApi } from "../useApi";
 
+const REVIEWER_KEY = "llm-eval.reviewer";
+
+/** The reviewer's name, remembered in this browser. Storage may be blocked. */
+function useReviewer(): [string, (name: string) => void] {
+  const [name, setName] = useState(() => {
+    try {
+      return localStorage.getItem(REVIEWER_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const save = (next: string) => {
+    const clean = next.trim().replace(/\s+/g, " ");
+    setName(clean);
+    try {
+      localStorage.setItem(REVIEWER_KEY, clean);
+    } catch {
+      /* keep it for this page only */
+    }
+  };
+  return [name, save];
+}
+
 /** Label a run's answers without seeing the scorer's verdict, then compare the two. */
 export function ReviewPage() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
-  const calibration = useApi(`calibration:${id}`, (s) => api.calibration(id, s));
+  const [reviewer, setReviewer] = useReviewer();
+  const calibration = useApi(`calibration:${id}:${reviewer}`, (s) => api.calibration(id, reviewer, s));
   const all = calibration.data;
   // the API lists LLM judges first, so the default is the scorer that most needs checking
   const scorer = params.get("scorer") ?? all?.[0]?.scorer ?? "";
@@ -33,8 +57,27 @@ export function ReviewPage() {
       {calibration.error && <ErrorBox error={calibration.error} />}
       {calibration.loading && !all && <Loading />}
       {all?.length === 0 && <Empty>This run has no scores to check.</Empty>}
-      {all && all.length > 0 && (
-        <div className="toolbar">
+      {/* applied on blur or Enter: every name has its own queue */}
+      <form
+        className="toolbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setReviewer(String(new FormData(e.currentTarget).get("reviewer") ?? ""));
+        }}
+      >
+        <label>
+          Your name
+          <input
+            key={reviewer}
+            name="reviewer"
+            defaultValue={reviewer}
+            maxLength={100}
+            placeholder="unnamed"
+            autoComplete="off"
+            onBlur={(e) => e.target.value !== reviewer && setReviewer(e.target.value)}
+          />
+        </label>
+        {all && all.length > 0 && (
           <label>
             Scorer
             <select value={scorer} onChange={(e) => setParams({ scorer: e.target.value })} aria-label="Scorer">
@@ -46,16 +89,31 @@ export function ReviewPage() {
               ))}
             </select>
           </label>
-        </div>
+        )}
+      </form>
+      {all && all.length > 0 && (
+        <Queue
+          key={`${id}:${scorer}:${reviewer}`}
+          runId={id}
+          scorer={scorer}
+          reviewer={reviewer}
+          onChange={calibration.reload}
+        />
       )}
-      {all && all.length > 0 && <Queue key={`${id}:${scorer}`} runId={id} scorer={scorer} onChange={calibration.reload} />}
       {current && <CalibrationPanel c={current} />}
     </>
   );
 }
 
-function Queue({ runId, scorer, onChange }: { runId: string; scorer: string; onChange: () => void }) {
-  const queue = useApi(`review:${runId}:${scorer}`, (s) => api.review(runId, scorer, s));
+interface QueueProps {
+  runId: string;
+  scorer: string;
+  reviewer: string;
+  onChange: () => void;
+}
+
+function Queue({ runId, scorer, reviewer, onChange }: QueueProps) {
+  const queue = useApi(`review:${runId}:${scorer}:${reviewer}`, (s) => api.review(runId, scorer, reviewer, s));
   // answers labelled here since the queue was fetched, oldest first
   const [done, setDone] = useState<string[]>([]);
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -89,7 +147,7 @@ function Queue({ runId, scorer, onChange }: { runId: string; scorer: string; onC
 
   const label = (target: ReviewItem, passed: boolean) =>
     attempt(async () => {
-      await api.saveLabel(runId, { scorer, key: target.key, passed, note: note.trim() });
+      await api.saveLabel(runId, { scorer, key: target.key, reviewer, passed, note: note.trim() });
       setDone((d) => [...d, target.key]);
       setNote("");
       if (todo.length === 1 && labelled + 1 < total) queue.reload(); // more than one page
@@ -104,7 +162,7 @@ function Queue({ runId, scorer, onChange }: { runId: string; scorer: string; onC
   const undo = () => {
     if (!last) return;
     void attempt(async () => {
-      await api.deleteLabel(runId, scorer, last);
+      await api.deleteLabel(runId, scorer, last, reviewer);
       setDone((d) => d.filter((k) => k !== last));
       queue.reload();
     });
@@ -146,13 +204,13 @@ function Queue({ runId, scorer, onChange }: { runId: string; scorer: string; onC
       </div>
       {(error ?? queue.error) && <ErrorBox error={(error ?? queue.error)!} />}
       {queue.loading && !queue.data && <Loading />}
-      {queue.data && !item && <Empty>{total ? "Every answer has a label." : "This scorer graded no answers."}</Empty>}
+      {queue.data && !item && <Empty>{total ? "You have labelled every answer." : "This scorer graded no answers."}</Empty>}
       {item && (
         <>
           <p className="muted small">
             <span className="mono">{item.case_id}</span>
-            {item.n_results > 1 && `, given ${item.n_results} times in this run`}. The scorer's verdict stays hidden until
-            you have given yours.
+            {item.n_results > 1 && `, given ${item.n_results} times in this run`}. The scorer's verdict and other
+            people's stay hidden until you have given yours.
           </p>
           <div className="pair">
             <div>

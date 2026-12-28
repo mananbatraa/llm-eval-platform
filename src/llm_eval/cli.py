@@ -20,6 +20,7 @@ from llm_eval.calibration import (
     calibrate,
     dump_labels,
     gate_failures,
+    parse_label_files,
     parse_labels,
     run_scorers,
 )
@@ -378,6 +379,21 @@ def _print_calibration(cal: Calibration) -> None:
         f"passes {_pct(cal.false_pass_rate)} of what people fail, "
         f"fails {_pct(cal.false_fail_rate)} of what people pass"
     )
+    h = cal.human
+    if h is not None:
+        who = ", ".join(f"{r.reviewer or 'unnamed'} {r.n_labels}" for r in cal.reviewers)
+        ci = f" (95% CI {h.alpha_ci[0]:.2f} to {h.alpha_ci[1]:.2f})" if h.alpha_ci else ""
+        alpha = "undefined" if h.alpha is None else f"{h.alpha:.2f}{ci}, {h.strength}"
+        console.print(
+            f"between people: alpha [bold]{alpha}[/], agreement {_pct(h.agreement)} on "
+            f"{h.n_answers} answers with several labels",
+        )
+        console.print(f"labels by reviewer: {who}", markup=False)
+        if h.scorer_at_ceiling:
+            console.print(
+                f"[yellow]{cal.scorer} agrees with people as well as they agree with each other: "
+                "settle the split answers before tuning it[/]"
+            )
     if len(cal.cutoffs) > 1:
         table = Table(title="pass mark", title_justify="left")
         for col in ("pass if score >=", "kappa", "agreement", "wrong pass", "wrong fail", ""):
@@ -397,6 +413,11 @@ def _print_calibration(cal: Calibration) -> None:
         said = "passed" if d.scorer_passed else "failed"
         human = "pass" if d.human_passed else "fail"
         console.print(f"  {d.case_id} ({d.cell}): {cal.scorer} {said} it, human says {human}")
+    for x in cal.split_answers:
+        votes = ", ".join(
+            f"{v.reviewer or 'unnamed'} {'pass' if v.passed else 'fail'}" for v in x.votes
+        )
+        console.print(f"  {x.case_id}: people are split ({votes})", markup=False)
 
 
 @app.command("calibrate")
@@ -407,8 +428,11 @@ def calibrate_cmd(
         typer.Option("--scorer", "-s", help="Only these scorers (default: every labelled one)"),
     ] = None,
     labels: Annotated[
-        Path | None,
-        typer.Option(help="Read labels from this .jsonl file instead of the database"),
+        list[Path] | None,
+        typer.Option(
+            help="Read labels from this .jsonl file instead of the database; "
+            "repeat it for one file per reviewer"
+        ),
     ] = None,
     db: DbOpt = None,
     min_kappa: Annotated[
@@ -423,13 +447,14 @@ def calibrate_cmd(
     """Measure how well scorers (LLM judges above all) agree with human labels."""
     settings = get_settings()
     try:
-        needs_db = labels is None or Path(run).suffix != ".json"
+        needs_db = not labels or Path(run).suffix != ".json"
         repo = _repo(db, settings) if needs_db else None
         report = _load(run, repo)
-        if labels is not None:
-            if not labels.is_file():
-                raise LLMEvalError(f"labels file not found: {labels}")
-            found = parse_labels(labels.read_text(encoding="utf-8"), source=str(labels))
+        if labels:
+            for file in labels:
+                if not file.is_file():
+                    raise LLMEvalError(f"labels file not found: {file}")
+            found = parse_label_files((str(f), f.read_text(encoding="utf-8")) for f in labels)
             found = [x for x in found if x.suite == report.suite_name]
         else:
             assert repo is not None
@@ -438,9 +463,7 @@ def calibrate_cmd(
         names = scorer or [s for s in run_scorers(report) if s in labelled]
         if not names:
             raise LLMEvalError(f"suite {report.suite_name!r} has no human labels yet")
-        cals = [
-            calibrate(report, name, {x.key: x for x in found if x.scorer == name}) for name in names
-        ]
+        cals = [calibrate(report, name, found) for name in names]
     except LLMEvalError as exc:
         err.print(f"[red]{exc}[/]")
         raise typer.Exit(2) from None
@@ -485,7 +508,7 @@ def labels_import(
     file: Annotated[Path, typer.Argument(help="JSON Lines file from `labels export`")],
     db: DbOpt = None,
 ) -> None:
-    """Load human labels, replacing earlier verdicts on the same answers."""
+    """Load human labels, replacing earlier verdicts by the same reviewer."""
     try:
         if not file.is_file():
             raise LLMEvalError(f"labels file not found: {file}")

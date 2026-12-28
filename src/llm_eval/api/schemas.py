@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from llm_eval.calibration import ReviewerName
 from llm_eval.results import CaseResult, CellSummary, RunReport, RunSummary
 
 
@@ -102,12 +103,15 @@ class ReviewItemOut(BaseModel):
 class ReviewOut(BaseModel):
     scorer: str
     total: int = Field(description="Distinct answers the scorer graded")
-    labelled: int
-    items: list[ReviewItemOut] = Field(description="Unlabelled answers, in random order")
+    labelled: int = Field(description="Answers this reviewer has labelled")
+    items: list[ReviewItemOut] = Field(
+        description="Answers this reviewer has yet to label, in random order"
+    )
 
 
 class LabelIn(BaseModel):
     scorer: str = Field(min_length=1, max_length=200)
     key: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reviewer: ReviewerName = ""
     passed: bool
     note: str = Field(default="", max_length=2000)

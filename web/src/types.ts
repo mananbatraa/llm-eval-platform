@@ -202,6 +202,25 @@ export interface Disagreement {
   output: string | null;
 }
 
+/** People gave different verdicts on this answer. */
+export interface SplitAnswer {
+  key: string;
+  case_id: string;
+  output: string | null;
+  votes: { reviewer: string; passed: boolean; note: string }[];
+}
+
+/** Agreement between people on the answers that two or more of them labelled. */
+export interface HumanAgreement {
+  n_answers: number;
+  n_split: number;
+  agreement: number;
+  alpha: number | null;
+  alpha_ci: [number, number] | null;
+  strength: string | null;
+  scorer_at_ceiling: boolean | null;
+}
+
 export interface Calibration {
   run_id: string;
   suite_name: string;
@@ -221,6 +240,11 @@ export interface Calibration {
   cutoffs: CutoffStats[];
   suggested_cutoff: CutoffStats | null;
   disagreements: Disagreement[];
+  reviewers: { reviewer: string; n_labels: number }[];
+  human: HumanAgreement | null;
+  split_answers: SplitAnswer[];
+  /** Rows left out because this reviewer has not labelled those answers yet. */
+  n_hidden: number;
 }
 
 /** An answer to label; the API leaves the scorer's verdict out on purpose. */

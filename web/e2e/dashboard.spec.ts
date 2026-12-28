@@ -96,7 +96,7 @@ test("label answers blind and see how far a scorer agrees", async ({ page }) => 
     // A strict reviewer: only answers that mention a number pass.
     await page.keyboard.press(/\d/.test((await answer.textContent())!) ? "p" : "f");
   }
-  await expect(page.getByText("Every answer has a label.")).toBeVisible();
+  await expect(page.getByText("You have labelled every answer.")).toBeVisible();
   const panel = page.getByRole("region", { name: "agreement with people" });
   await expect(panel).toContainText("24 of 24 answers labelled");
   await expect(panel.getByTestId("kappa")).toContainText("95% CI");
@@ -111,4 +111,19 @@ test("label answers blind and see how far a scorer agrees", async ({ page }) => 
 
   await page.getByLabel("Scorer").selectOption("similarity");
   await expect(status).toHaveText("0 of 24 labelled");
+
+  // a second person starts from the full queue and sees nothing of the first one's verdicts
+  await page.getByLabel("Scorer").selectOption("key_fact");
+  await expect(status).toHaveText("24 of 24 labelled");
+  await page.getByLabel("Your name").fill("Ana");
+  await page.getByLabel("Your name").press("Enter");
+  await expect(status).toHaveText("0 of 24 labelled");
+  await expect(panel).toContainText("once you have labelled those answers yourself");
+  await expect(panel.getByRole("table", { name: "disagreements" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Fail/ }).click();
+  await expect(status).toHaveText("1 of 24 labelled");
+  await expect(panel.getByTestId("human-agreement")).toContainText("on 1 answer with several labels");
+  await page.reload();
+  await expect(page.getByLabel("Your name")).toHaveValue("Ana");
+  await expect(status).toHaveText("1 of 24 labelled");
 });

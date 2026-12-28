@@ -37,7 +37,8 @@ puts the outputs of two runs side by side.
   pass→fail flips, optional significance requirement, and absolute score floors.
 - **Judge calibration**: label answers by hand without seeing the scorer's verdict, then get
   Cohen's kappa with a 95% CI, the errors in each direction and the pass mark that fits people
-  best. `llm-eval calibrate --min-kappa` fails CI when a scorer cannot be trusted.
+  best. `llm-eval calibrate --min-kappa` fails CI when a scorer cannot be trusted. Several people
+  can label the same answers, blind to each other, which shows how much agreement is possible.
 - **CLI + GitHub Action**: `llm-eval run --fail-on-regression` exits 1 on a regression and writes a
   Markdown report to the job summary. The baseline can be the last stored run or a committed JSON
   export.
@@ -86,7 +87,7 @@ flowchart LR
 | `src/llm_eval/storage/cache.py` | Response cache (cache keys, SQL-backed store, stats) |
 | `src/llm_eval/results.py` | Result models and aggregation (per cell, per scorer, latency percentiles, pass^k, flaky cases) |
 | `src/llm_eval/regression.py` | Run comparison, paired and hierarchical bootstrap CIs, gate decision |
-| `src/llm_eval/calibration.py` | Human labels, Cohen's kappa with a clustered bootstrap CI, pass-mark sweep |
+| `src/llm_eval/calibration.py` | Human labels, Cohen's kappa and Krippendorff's alpha with clustered bootstrap CIs, pass-mark sweep |
 | `src/llm_eval/storage/` | SQLAlchemy models and repository |
 | `src/llm_eval/cli.py`, `api/` | Typer CLI and FastAPI app (also serves the built dashboard) |
 | `web/` | Vite + React + TypeScript dashboard |
@@ -242,7 +243,36 @@ $ echo $?
 This example runs offline on canned answers with sample labels, so it shows the workflow and says
 nothing about a real model. The wide intervals are the point: 24 labels are enough to
 catch a bad scorer, not enough to certify a good one. `--min-labels` (default 20) keeps the gate
-from passing on a handful. Move labels between databases, or into git, with
+from passing on a handful.
+
+### How much agreement is possible?
+
+A kappa of 0.7 is poor if people agree at 0.95 and as good as it gets if they agree at 0.7. Have a
+second person enter their name on the review page: they get the full queue in the same random
+order, and the verdicts of the scorer and of other people stay hidden for every answer they have
+not labelled yet. Or keep one label file per reviewer:
+
+```console
+$ llm-eval calibrate run.json -s key_fact --labels examples/labels/support-answers.jsonl \
+    --labels examples/labels/support-answers-second-reader.jsonl
+key_fact (scorer): 24 of 24 answers labelled
+kappa 0.82 (95% CI 0.58 to 1.00), almost perfect, agreement 91.7%
+...
+between people: alpha 0.83 (95% CI 0.53 to 1.00), almost perfect, agreement 91.7% on 24 answers with several labels
+labels by reviewer: unnamed 24, second-reader 24
+  cancel (v1/assistant): key_fact passed it, human says fail
+  password: people are split (unnamed pass, second-reader fail)
+  warranty: people are split (unnamed pass, second-reader fail)
+```
+
+When a scorer agrees with people at least as well as they agree with each other, the report says
+so: the split answers point at an unclear rubric, and more tuning would only fit one person's taste.
+
+Names are not accounts. The API has no login, so a name separates reviewers who cooperate and
+proves nothing about who they are. Labels saved without a name, including all labels from before
+reviewers existed, belong to one unnamed reviewer.
+
+Move labels between databases, or into git, with
 `llm-eval labels export <suite> -o labels.jsonl` and `llm-eval labels import labels.jsonl`.
 
 ## Costs and the response cache
@@ -319,9 +349,15 @@ finishes.
 - **Labelling is blind and in random order.** The review API leaves the scorer's verdict out, since
   seeing it pulls reviewers towards agreeing. The queue is in hash order, so whatever part of it
   gets labelled is a random sample of the run.
-- **The kappa interval resamples answers.** Several gradings of one answer share a single human
-  label, so the bootstrap draws them together. Grading the same 20 answers ten times does not
-  shrink the interval.
+- **The kappa interval resamples answers.** Several gradings and several labels of one answer are
+  drawn together by the bootstrap. Grading the same 20 answers ten times, or having a second person
+  confirm them, does not shrink the interval.
+- **Every reviewer's label counts, with no majority vote.** A vote has no answer for a 1-1 split, and
+  dropping split answers would remove the hard ones and flatter the scorer. The scorer is compared
+  with each label instead, which is also what "people against people" measures.
+- **Alpha between people, kappa for the scorer.** Reviewers rarely label the same set, and there may
+  be more than two. Krippendorff's alpha handles both and is chance-corrected like kappa. The two
+  are close but not identical when reviewers differ in strictness, so read a small gap as a tie.
 - **The suggested pass mark is a hint.** It is picked on the same labels it is scored on, so its
   kappa is optimistic. Confirm it on newly labelled answers before relying on it.
 - **Floors are separate from deltas.** `min_score` gates on the head run alone, so a project's
@@ -351,9 +387,9 @@ finishes.
   missing from the table by accident; the CLI warns about unpriced models instead.
 - **Prices stay out of the config hash.** Changing a price or a budget does not change what the
   models produce, so it does not make otherwise identical runs incomparable.
-- **Schema upgrades in place.** New releases add only nullable columns, and `create_schema`
-  adds any missing ones with `ALTER TABLE`, so a database from an earlier version keeps working
-  without a migration tool.
+- **Schema upgrades in place.** `create_schema` adds missing nullable columns with `ALTER TABLE`,
+  so a database from an earlier version keeps working without a migration tool. The one change to
+  a primary key (the reviewer of a label) copies the table in a single locked transaction.
 - **Baselines without infrastructure.** CI runners are ephemeral, so the gate can compare against
   a committed JSON export as well as against the latest run in a shared database.
 
