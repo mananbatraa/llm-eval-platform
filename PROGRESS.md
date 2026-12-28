@@ -72,17 +72,28 @@ Handoff notes between build sessions (Dec 20 2026: three runs, 12:50 PM / 5:50 P
 - Offline example `examples/suites/support-answers.yaml` + sample labels; the `eval-gate` CI job
   checks that one scorer passes the kappa gate and the weaker one fails it.
 
+## Done (improvement run, Dec 28)
+
+- **Several reviewers per answer**: `reviewer` is part of the `human_labels` key
+  (`add_reviewer_to_label_key` rebuilds older tables in one locked transaction). The scorer is
+  compared with every label; people are compared with each other by Krippendorff's alpha with a
+  bootstrap CI (`Calibration.human`, `split_answers`, `scorer_at_ceiling`).
+- **Blind to each other**: review queue per reviewer; `GET .../calibration?blind_for=NAME` leaves
+  out rows about answers that reviewer has not labelled (`n_hidden`).
+- **CLI**: `calibrate --labels` can be repeated, one file per reviewer. **Dashboard**: "Your name"
+  on the review page (kept in the browser), agreement between people, split answers.
+
 ## Test status
 
-- pytest: **206 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (203 passed + 3 Postgres skips
+- pytest: **220 passed** with `LLM_EVAL_TEST_POSTGRES_URL` set (216 passed + 4 Postgres skips
   without it). ruff + `mypy --strict` clean.
-- web: **33 vitest** tests pass, eslint + tsc clean, **6 Playwright e2e** pass.
+- web: **35 vitest** tests pass, eslint + tsc clean, **6 Playwright e2e** pass.
 - Docker image is built only in CI (the sandbox proxy blocks in-Dockerfile downloads).
 
 ## Next steps
 
 - Store the judge's rubric with the run and show it on the review page.
-- Two reviewers per answer: keep both labels and report agreement between people as the ceiling.
+- Adjudicate split answers on the review page; rename or merge a reviewer (`labels rename`).
 - Trend chart: plot pass^k next to the mean for suites that use repeats.
 - Adaptive sampling: add repeats only to cases whose samples disagree (cheaper than N for all).
 - Alembic migrations instead of `create_all`; SQL-side filtering/pagination for results.
